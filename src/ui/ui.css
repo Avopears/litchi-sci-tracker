@@ -294,6 +294,22 @@ html.dragging-card, html.dragging-card * { cursor: grabbing !important; user-sel
 .people-form input:nth-of-type(3) { flex: 4 1 320px; }
 .people-form input:nth-of-type(4) { flex: 2 1 220px; }
 .people-status { min-height: 18px; font-size: 12px; color: var(--ok); }
+/* 「账号和作者」这一页是拿来读和抄的，字比别处大一号（别处 13px，这里 15px），行距、留白跟着放宽 */
+#view-info h2 { font-size: 14px; }
+#view-info .grid { gap: 16px; }
+#view-info .card { font-size: 15px; padding: 20px 22px; }
+#view-info .card > h3 { font-size: 17px; margin-bottom: 4px; }
+#view-info :is(.hint, .people-list .note, .people-status) { font-size: 13.5px; line-height: 1.6; }
+#view-info .people-list { margin-top: 10px; }
+#view-info .person { gap: 12px; padding: 9px 0; }
+#view-info .person .cells { gap: 8px; }
+#view-info .person .copy { padding: 5px 12px; border-radius: 8px; }
+#view-info .person .copy:is(.name, .email) { max-width: 360px; }
+#view-info .person .acts { gap: 14px; font-size: 13.5px; }
+#view-info .card button:not(.link, .copy) { padding: 6px 14px; }
+#view-info .card input { padding: 7px 10px; }
+#view-info .card .row { margin-top: 12px; }
+#view-info .people-form { gap: 10px; margin-top: 12px; padding-top: 14px; }
 /* 弹窗里的那一份：在稿件上面收成一行，点开才占地方（填表时点开就在眼前，不用往下滚） */
 .popup details.people { padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--card); }
 .popup details.people[hidden] { display: none; }
