@@ -11,4 +11,11 @@
   }
   const dark = theme === 'dark' || (theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  // 设置页的字号也一样：先用上次选的，免得页面出来以后字再跳一下（common.js 的 applyTextSize 会再校正）
+  try {
+    const size = localStorage.getItem('litchi-size');
+    if (size) document.documentElement.dataset.size = size;
+  } catch {
+    // 读不到就是标准大小
+  }
 })();

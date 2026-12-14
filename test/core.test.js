@@ -8,7 +8,7 @@ import { equal, html, ok, suite, test, throws } from './harness.js';
 import { EN } from '../src/core/i18n-en.js';
 import { resolveLang, setLang, t, tx } from '../src/core/i18n.js';
 import { ago, applyTheme, clock, mountTools, statusOf, translatePage } from '../src/ui/common.js';
-import { cardDrag } from '../src/ui/drag.js';
+import { cardDrag, rowDrag } from '../src/ui/drag.js';
 
 suite('状态归类', () => {
   const cases = {
@@ -428,6 +428,24 @@ suite('主题', () => {
       ok(box.firstChild === first, '设置没变就不重画');
       mountTools(box, { theme: 'light', lang: 'zh' });
       equal([box.firstChild === first, root.dataset.theme], [false, 'light']);
+
+      // 设置页多一个字号按钮：四档，马上生效，记一份副本；不认识的值当成标准
+      const sizeBefore = [root.dataset.size, localStorage.getItem('litchi-size')];
+      try {
+        mountTools(box, { theme: 'light', lang: 'zh', textSize: 'large' }, { withSize: true });
+        const size = box.querySelectorAll('details.pick')[2];
+        equal([box.children.length, size.querySelector('summary').title, options(size)], [3, '字号', ['小', '标准', '大✓', '特大']]);
+        equal([root.dataset.size, localStorage.getItem('litchi-size')], ['large', 'large']);
+        mountTools(box, { theme: 'light', lang: 'zh', textSize: 'huge' }, { withSize: true });
+        equal([root.dataset.size, options(box.querySelectorAll('details.pick')[2])[1]], ['normal', '标准✓']);
+        mountTools(box, { theme: 'light', lang: 'zh', textSize: 'small' });
+        equal([box.children.length, root.dataset.size], [2, 'normal'], '弹窗没有字号按钮，也不改字号');
+      } finally {
+        if (sizeBefore[0]) root.dataset.size = sizeBefore[0];
+        else delete root.dataset.size;
+        if (sizeBefore[1] == null) localStorage.removeItem('litchi-size');
+        else localStorage.setItem('litchi-size', sizeBefore[1]);
+      }
     } finally {
       box.remove();
       if (before[0]) root.dataset.theme = before[0];
@@ -613,6 +631,102 @@ suite('卡片排序', () => {
       done();
     }
   });
+
+  // 作者信息的行：一串 30 高的行，行首是把手和一个别的图标按钮，后面是点了就复制的小格
+  const rowStage = (ids = 'abc') => {
+    const style = document.createElement('style');
+    style.textContent = '.t-rows{position:fixed;left:0;top:0;width:300px}.t-rows .person{height:30px}.t-rows .person.dragging{position:fixed;left:0;top:0}';
+    const box = document.createElement('div');
+    box.className = 't-rows';
+    box.innerHTML = [...ids].map((id) => `<div class="person" data-id="${id}"><div class="acts"><button class="icon-btn grip"></button><button class="icon-btn edit"></button></div><div class="cells"><button class="copy">${id}</button></div></div>`).join('');
+    document.body.append(style, box);
+    const seen = { drops: [], states: [], keys: [], clicks: 0 };
+    box.addEventListener('click', () => seen.clicks++);
+    rowDrag(box, { onDrop: (...args) => seen.drops.push(args), onState: (active) => seen.states.push(active), onNudge: (...args) => seen.keys.push(args) });
+    const point = (type, target, x, y, extra = {}) => target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, pointerId: 7, pointerType: 'mouse', clientX: x, clientY: y, ...extra }));
+    const order = () => [...box.querySelectorAll('.person')].map((row) => row.dataset.id).join('');
+    const part = (id, selector) => box.querySelector(`[data-id="${id}"] ${selector}`);
+    const click = (node) => node.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    return { box, seen, point, order, part, click, settle: () => new Promise((r) => setTimeout(r, 260)), done: () => (style.remove(), box.remove()) };
+  };
+
+  test('拖行：按住一行的小格也能拖；拖完那一下不算点击，之后照常能点', async () => {
+    const { box, seen, point, order, part, click, settle, done } = rowStage();
+    try {
+      // c 拖到最上面：按在它的小格上
+      point('pointerdown', part('c', '.copy'), 100, 75);
+      point('pointermove', document, 101, 73);
+      equal([seen.states, !!box.querySelector('.drop-slot')], [[], false], '只挪了一点点，不算拖');
+      point('pointermove', document, 100, 40);
+      equal([seen.states, box.classList.contains('sorting'), part('c', '.copy').closest('.person').classList.contains('dragging'), box.children[1].className], [[true], true, true, 'drop-slot'], '过了 b 的一半，虚线框到 b 上面');
+      point('pointermove', document, 100, 5);
+      equal(box.firstElementChild.className, 'drop-slot');
+      point('pointerup', document, 100, 5);
+      click(part('c', '.copy'));
+      equal(seen.clicks, 0, '松手带出来的那一下点击被吃掉了');
+      await settle();
+      equal([order(), seen.drops, seen.states, !!box.querySelector('.drop-slot'), box.classList.contains('sorting')], ['cab', [['c', 0, 0]], [true, false], false, false]);
+      click(part('c', '.copy'));
+      equal(seen.clicks, 1, '之后点小格照常');
+
+      // a 拖到最下面
+      point('pointerdown', part('a', '.grip'), 10, 45);
+      point('pointermove', document, 10, 200);
+      point('pointerup', document, 10, 200);
+      await settle();
+      equal([order(), seen.drops.at(-1)], ['cba', ['a', 0, 2]]);
+
+      // 拖到一半按 Esc：不动；手还按着，松开时落在原来那个小格上也不算点击
+      point('pointerdown', part('c', '.copy'), 100, 15);
+      point('pointermove', document, 100, 80);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      point('pointerup', document, 100, 15);
+      click(part('c', '.copy'));
+      await settle();
+      equal([order(), seen.drops.length, seen.clicks, seen.states.at(-1), !!box.querySelector('.drop-slot')], ['cba', 2, 1, false, false]);
+      // 没拖起来的就是普通的一下点击
+      point('pointerdown', part('c', '.copy'), 100, 15);
+      point('pointerup', document, 100, 15);
+      click(part('c', '.copy'));
+      equal(seen.clicks, 2);
+    } finally {
+      done();
+    }
+  });
+
+  test('拖行：图标按钮上不算拖，触屏只有把手能拖，只有一行时不拖；把手上按方向键', async () => {
+    const { box, seen, point, order, part, settle, done } = rowStage();
+    try {
+      point('pointerdown', part('a', '.edit'), 30, 15);
+      point('pointermove', document, 30, 80);
+      point('pointerup', document, 30, 80);
+      point('pointerdown', part('a', '.copy'), 100, 15, { pointerType: 'touch' });
+      point('pointermove', document, 100, 80, { pointerType: 'touch' });
+      point('pointerup', document, 100, 80, { pointerType: 'touch' });
+      await settle();
+      equal([order(), seen.states], ['abc', []], '按在修改按钮上、手指按在小格上，都不是拖');
+      point('pointerdown', part('a', '.grip'), 10, 15, { pointerType: 'touch' });
+      point('pointermove', document, 10, 50, { pointerType: 'touch' });
+      point('pointerup', document, 10, 50, { pointerType: 'touch' });
+      await settle();
+      equal([order(), seen.drops], ['bac', [['a', 0, 1]]], '手指按在把手上能拖');
+
+      box.classList.add('single');
+      point('pointerdown', part('b', '.copy'), 100, 15);
+      point('pointermove', document, 100, 80);
+      point('pointerup', document, 100, 80);
+      await settle();
+      equal([order(), seen.drops.length], ['bac', 1]);
+      box.classList.remove('single');
+
+      part('c', '.grip').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+      part('c', '.copy').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+      part('c', '.grip').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      equal(seen.keys, [['c', 'ArrowUp']]);
+    } finally {
+      done();
+    }
+  });
 });
 
 suite('账号导出和常用作者信息', () => {
@@ -634,6 +748,44 @@ suite('账号导出和常用作者信息', () => {
     equal(cleanPerson({ name: 'x'.repeat(500) }).name.length, 120);
     equal(cleanPeople([{ id: 'a', name: 'A' }, { id: 'a', name: 'B' }, 'junk', { id: 'c', email: 'c@example.org' }]).map((p) => p.id), ['a', 'c']);
     equal([cleanPeople('x'), cleanPeople(Array.from({ length: 80 }, (_, i) => ({ id: `p${i}`, name: `N${i}` }))).length], [[], MAX_PEOPLE]);
+  });
+
+  test('作者表格：列名中英文都认，没有列名按顺序，邮箱那一列自己找；引号、分隔符、编码都读得对', async () => {
+    const { peopleFromTable, peopleToTable, tableRows, decodeText } = await import('../src/core/people.js');
+    const zhang = { name: 'San Zhang', email: 'san.zhang@example.org', affiliation: 'School of Examples, Example University', note: '0000-0000-0000-0000' };
+    // 有列名，列的顺序随便；带逗号的单位用引号包着；不认得的列不要
+    equal(peopleFromTable('\uFEFF单位,E-mail,电话,姓名,ORCID\r\n"School of Examples, Example University",san.zhang@example.org,000,San Zhang,0000-0000-0000-0000\r\n\r\n,si.li@example.org,,,\r\n'), [
+      zhang,
+      { name: '', email: 'si.li@example.org', affiliation: '', note: '' },
+    ]);
+    // 没有列名：姓名、邮箱、单位、备注；Tab 分隔（从 Excel 里直接复制出来的就是这样）
+    equal(peopleFromTable('San Zhang\tsan.zhang@example.org\tSchool of Examples, Example University\t0000-0000-0000-0000\nSi Li\tsi.li@example.org'), [zhang, { name: 'Si Li', email: 'si.li@example.org', affiliation: '', note: '' }]);
+    // 没有列名、邮箱不在第二列：看哪一列有 @
+    equal(peopleFromTable('si.li@example.org;Si Li;Department of Samples\nwu.wang@example.org;Wu Wang;')[0], { name: 'Si Li', email: 'si.li@example.org', affiliation: 'Department of Samples', note: '' });
+    // 没有列名也没有邮箱：就按写明的顺序
+    equal(peopleFromTable('Si Li,,Department of Samples')[0], { name: 'Si Li', email: '', affiliation: 'Department of Samples', note: '' });
+    // 名和姓分开写的拼起来；中文名是姓在前、不空格
+    equal(peopleFromTable('First name,Last name,Institution\nSan,Zhang,Example University\n').map((p) => p.name), ['San Zhang']);
+    equal(peopleFromTable('姓,名\n张,三\n').map((p) => p.name), ['张三']);
+    // 引号里的引号、换行
+    equal(tableRows('a,"say ""hi""\nthere",c\n\n"",,\nlast'), [['a', 'say "hi"\nthere', 'c'], ['last']]);
+    equal([peopleFromTable(''), peopleFromTable('\n\n'), peopleFromTable('姓名,邮箱\n')], [[], [], []]);
+    equal([peopleFromTable(decodeText(new Uint8Array([0x50, 0x4b, 3, 4, 0, 1, 2, 255, 254]))), peopleFromTable('Si Li,\u0000x')], [[], []], '不是文字的文件不硬读');
+
+    // 存出去再读回来，一个字不差
+    const tricky = { name: 'Li, "Si"', email: 'si.li@example.org', affiliation: 'A\tB; C', note: '' };
+    const table = peopleToTable([zhang, tricky], { name: '姓名', email: '邮箱', affiliation: '单位', note: '备注' });
+    equal(table.split('\r\n')[0], '姓名,邮箱,单位,备注');
+    equal(peopleFromTable(table), [zhang, tricky]);
+    equal(peopleFromTable(peopleToTable([], { name: 'Name', email: 'Email', affiliation: 'Affiliation', note: 'Note' })), [], '空名单存出来只有列名');
+
+    // 编码：UTF-8（带不带文件头）、Excel 中文版的 GBK、UTF-16
+    const utf8 = new TextEncoder().encode('姓名,邮箱\n张三,zs@example.org');
+    const gbk = new Uint8Array([0xd0, 0xd5, 0xc3, 0xfb, 0x2c, 0xd3, 0xca, 0xcf, 0xe4, 0x0a, 0xd5, 0xc5, 0xc8, 0xfd, 0x2c, ...new TextEncoder().encode('zs@example.org')]);
+    const utf16 = new Uint8Array([0xff, 0xfe, ...[...'姓名\t邮箱\n张三\tzs@example.org'].flatMap((ch) => [ch.charCodeAt(0) & 255, ch.charCodeAt(0) >> 8])]);
+    for (const bytes of [utf8, new Uint8Array([0xef, 0xbb, 0xbf, ...utf8]), gbk, utf16, gbk.buffer]) {
+      equal(peopleFromTable(decodeText(bytes)), [{ name: '张三', email: 'zs@example.org', affiliation: '', note: '' }]);
+    }
   });
 
   test('口令加密：文件头和密文绑在一起，改了哪一处都打不开', async () => {

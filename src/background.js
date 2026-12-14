@@ -5,10 +5,10 @@ import { prefersDark } from './core/dom.js';
 import { cleanLayout } from './core/layout.js';
 import { closeLeftovers, isRenewalTab, tabMessage } from './core/login-tab.js';
 import { http } from './core/net.js';
-import { deletePerson, mergePeople, movePerson, savePerson } from './core/people.js';
+import { addPeople, deletePerson, mergePeople, movePerson, savePerson } from './core/people.js';
 import { check } from './core/runner.js';
 import { openWith, sealWith } from './core/sealed.js';
-import { applyResults, clearEverything, editManuscripts, getAllProviderState, getManuscripts, getProviderState, getSettings, INTERVAL_CHOICES, log, mutate, patchProviderState, setSettings, THEMES } from './core/store.js';
+import { applyResults, clearEverything, editManuscripts, getAllProviderState, getManuscripts, getProviderState, getSettings, INTERVAL_CHOICES, log, mutate, patchProviderState, setSettings, TEXT_SIZES, THEMES } from './core/store.js';
 import { MINUTE } from './core/util.js';
 import { clearVault, CREDENTIAL_ID, credentialSummary, deleteCredential, listCredentials, mergeCredentials, setCredential } from './core/vault.js';
 import { LANGS, setLang, t, tx } from './core/i18n.js';
@@ -228,7 +228,13 @@ const commands = {
   // 常用作者信息（core/people.js）
   savePerson: ({ person }) => savePerson(person),
   deletePerson: ({ id }) => deletePerson(id).then(() => {}),
-  movePerson: ({ id, step }) => movePerson(id, step).then(() => {}),
+  movePerson: ({ id, to }) => movePerson(id, to).then(() => {}),
+  /** 一次加一批（设置页从表格文件里读出来的）。记录里只写个数，不写是谁。 */
+  async importPeople({ people }) {
+    const result = await addPeople(people);
+    if (result.added) await log('Litchi', `从表格文件导入了 ${result.added} 条作者信息`);
+    return result;
+  },
 
   async settings({ patch }) {
     const next = {};
@@ -236,6 +242,7 @@ const commands = {
     if (typeof patch?.notify === 'boolean') next.notify = patch.notify;
     if (LANGS.includes(patch?.lang)) next.lang = patch.lang;
     if (THEMES.includes(patch?.theme)) next.theme = patch.theme;
+    if (TEXT_SIZES.includes(patch?.textSize)) next.textSize = patch.textSize;
     // 设置页上卡片的排法；null 是恢复自动排列
     if (patch && 'cardLayout' in patch) next.cardLayout = cleanLayout(patch.cardLayout);
     await setSettings(next);

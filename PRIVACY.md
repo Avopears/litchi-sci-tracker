@@ -32,6 +32,8 @@ Litchi 投稿追踪是一个浏览器扩展，在你自己的浏览器里查询�
 
 「导出备份」生成的文件保存在你选的位置，里面有设置、稿件记录、Elsevier 追踪链接和常用作者信息，没有账号密码。这个文件由你自己保管。
 
+常用作者信息的「导出表格」生成一个 CSV 文件，里面就是你记下的姓名、邮箱、单位、备注，不加密，同样由你自己保管。「从表格导入」读的是你自己选的文件，只在这台电脑上读，不上传。
+
 「导出账号」是另一回事，只有你主动点才会发生，文件同样保存在你选的位置，不会上传：
 
 - 加密文件：用你设的口令加密（PBKDF2-SHA256 60 万次 + AES-GCM）。没有口令打不开，扩展也不保存口令。
@@ -78,6 +80,8 @@ It does not collect, sell, or transfer your data to any third party, and it does
 ## Backup files
 
 "Export backup" writes a file to a location you choose. It contains settings, manuscript records, Elsevier tracking links and author details, but no accounts or passwords. You are responsible for that file.
+
+"Export table" under author details writes a CSV file holding the names, emails, affiliations and notes you saved, unencrypted; you are responsible for that file too. "Import from a table" reads a file you pick, on this computer only; nothing is uploaded.
 
 "Export accounts" is separate and happens only when you ask for it. The file is likewise written to a location you choose and is never uploaded:
 

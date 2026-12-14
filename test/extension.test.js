@@ -196,6 +196,18 @@ suite('整体：后台', () => {
     equal((await store.getSettings()).cardLayout, null);
   });
 
+  test('字号：只收四档里的值，别的不动；存坏了的当成标准', async () => {
+    equal((await store.getSettings()).textSize, 'normal');
+    await send('settings', { patch: { textSize: 'larger' } });
+    equal((await store.getSettings()).textSize, 'larger');
+    await send('settings', { patch: { textSize: '200%' } });
+    await send('settings', { patch: { notify: true } });
+    equal((await store.getSettings()).textSize, 'larger', '不认识的值不收，改别的设置也不动它');
+    await store.setSettings({ textSize: 7 });
+    equal((await store.getSettings()).textSize, 'normal');
+    await send('settings', { patch: { textSize: 'normal' } });
+  });
+
   test('图标跟着浏览器的深浅色换：浅色黑猫，深色白猫；网页上的脚本发来的不算', async () => {
     const light = { 16: '/icons/16.png', 32: '/icons/32.png' };
     const dark = { 16: '/icons/dark/16.png', 32: '/icons/dark/32.png' };
@@ -446,9 +458,19 @@ suite('整体：账号导出和常用作者信息', () => {
     equal((await send('savePerson', { person: { name: ' ', email: '' } })).error, '姓名、邮箱、单位至少填一项');
     await send('savePerson', { person: { ...a, note: '0000-0000-0000-0000' } });
     equal((await people.getPeople()).map((person) => [person.name, person.note]), [['Zhang San', '0000-0000-0000-0000'], ['Li Si', '']], '带着编号来是改，不是再加一个');
-    await send('movePerson', { id: b.id, step: -1 });
-    await send('movePerson', { id: b.id, step: -1 });
-    equal(await names(), ['Li Si', 'Zhang San'], '挪到头了就不动');
+    await send('movePerson', { id: b.id, to: 0 });
+    await send('movePerson', { id: b.id, to: 0 });
+    equal(await names(), ['Li Si', 'Zhang San'], '已经在那儿了就不动');
+    const c = (await send('savePerson', { person: { name: 'Sun Qi' } })).data;
+    await send('movePerson', { id: b.id, to: 2 });
+    equal(await names(), ['Zhang San', 'Sun Qi', 'Li Si'], '挪到第几个就是第几个，别的人顺着让位');
+    await send('movePerson', { id: c.id, to: 99 });
+    await send('movePerson', { id: c.id, to: 'top' });
+    await send('movePerson', { id: 'nobody', to: 0 });
+    equal(await names(), ['Zhang San', 'Li Si', 'Sun Qi'], '比末尾还大就放到末尾；不是整数、不认识的人不动');
+    await send('movePerson', { id: b.id, to: -5 });
+    await send('deletePerson', { id: c.id });
+    equal(await names(), ['Li Si', 'Zhang San']);
     equal(await fake.fromTab({ cmd: 'deletePerson', id: a.id }, 99, 'https://evil.example/'), undefined);
     equal((await names()).length, 2);
 
@@ -460,6 +482,26 @@ suite('整体：账号导出和常用作者信息', () => {
 
     await send('deletePerson', { id: b.id });
     equal(await names(), ['Zhang San', 'Zhao Liu', 'Wang Wu']);
+    await chrome.storage.local.remove('people');
+  });
+
+  test('常用作者信息：一次导入一批；已有的、重复的不再加，满了就停，网页碰不到', async () => {
+    const people = await import('../src/core/people.js');
+    await chrome.storage.local.remove('people');
+    await send('savePerson', { person: { name: 'Li Si', email: 'ls@example.org' } });
+    const batch = people.peopleFromTable('姓名,邮箱,单位\nZhang San,zs@example.org,Example University\nli si,LS@example.org,\nZhang San,zs@example.org,Example University\n,,\nWang Wu,,Example Institute\n');
+    equal(await fake.fromTab({ cmd: 'importPeople', people: batch }, 99, 'https://evil.example/'), undefined);
+    equal((await send('importPeople', { people: batch })).data, { added: 2, same: 2, over: 0 });
+    const all = await people.getPeople();
+    equal([all.map((person) => person.name), new Set(all.map((person) => person.id)).size], [['Li Si', 'Zhang San', 'Wang Wu'], 3]);
+    equal((await send('importPeople', { people: batch })).data, { added: 0, same: 4, over: 0 }, '再导一次，一个也不多');
+    equal((await send('importPeople', { people: 'junk' })).data, { added: 0, same: 0, over: 0 });
+
+    const many = Array.from({ length: people.MAX_PEOPLE }, (_, i) => ({ name: `Author ${i}`, email: `a${i}@example.org` }));
+    equal((await send('importPeople', { people: many })).data, { added: people.MAX_PEOPLE - 3, same: 0, over: 3 });
+    equal((await people.getPeople()).length, people.MAX_PEOPLE);
+    const lines = (await chrome.storage.local.get('log')).log.map((entry) => entry.message).filter((text) => text.includes('从表格文件导入了'));
+    equal([lines.length, lines.some((text) => /example\.org|Zhang|Author/.test(text))], [2, false], '记录里只有个数，没有是谁');
     await chrome.storage.local.remove('people');
   });
 });

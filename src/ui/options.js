@@ -429,7 +429,7 @@ async function render() {
   $('last-check').textContent = lastCheck ? t('{when}查询过', { when: ago(lastCheck) }) : '';
   $('interval').value = String(settings.intervalMin);
   $('notify').checked = settings.notify;
-  mountTools($('tools'), settings);
+  mountTools($('tools'), settings, { withSize: true });
   $('log').replaceChildren(
     ...lines
       .slice(-120)
@@ -574,7 +574,7 @@ $('wipe').addEventListener('click', async () => {
 const language = setLang((await getSettings()).lang);
 document.documentElement.lang = language === 'zh' ? 'zh-CN' : 'en';
 translatePage();
-mountTools($('tools'), await getSettings());
+mountTools($('tools'), await getSettings(), { withSize: true });
 // 这两块自己管自己的表单，要等语言定下来再画
 const drawAccounts = accountsPanel($('accounts'), { say: toast });
 const drawPeople = peoplePanel($('people'), { editable: true, say: toast });

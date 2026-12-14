@@ -1,11 +1,16 @@
-// 拖动平台卡片。按住卡片顶上那一条（标志、状态那一行）拖，卡片跟着鼠标走，
-// 原地留一个虚线框表示松手后落在哪；别的卡片让位时滑过去，不是跳过去。
+// 拖动排序，两处在用：
+//   平台卡片（cardDrag）：按住卡片顶上那一条（标志、状态那一行）拖，两列之间也能拖。
+//     页面结构：container 里是两个 .col，每个 .col 里是一串带 data-id 的 .provider 卡片。
+//   常用作者信息（rowDrag）：按住一行拖，上下换位置。
+//     页面结构：container 里直接是一串带 data-id 的 .person 行。
+// 被拖的那个跟着鼠标走，原地留一个虚线框表示松手后落在哪；别的让位时滑过去，不是跳过去。
 // 这里只管拖的过程，落在第几列第几个交给调用者去存。
-//
-// 页面结构：container 里是两个 .col，每个 .col 里是一串带 data-id 的 .provider 卡片。
 
-const HEAD = '.provider > .head';
 const CONTROLS = 'button, a, input, label, select, textarea';
+/** item：被拖的东西；handle：按住哪里能拖；controls：按在这些上面是点它们，不是拖；columns：一列一列的容器，没有就是 container 自己。 */
+const CARDS = { item: '.provider', handle: '.provider > .head', controls: CONTROLS, columns: ':scope > .col' };
+// 行里的小格（.copy）不算在 controls 里：点一下是复制，按住拖是排序
+const ROWS = { item: '.person', handle: '.person', controls: '.icon-btn:not(.grip), a, input', columns: null };
 const START = 6; // 按下后移动超过这么多像素才算拖，免得点一下也被当成拖
 const EDGE = 70; // 鼠标离窗口上下边这么近时，页面自己滚
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -32,19 +37,40 @@ export function glide(nodes, change) {
 }
 
 /**
- * onDrop(id, side, index)：卡片换了位置。side 是第几列，index 是它在那一列里排第几。
- * onNudge(id, key)：把手上按了方向键。
- * onState(active)：开始拖、拖完（包括取消）。拖的时候调用者不要重画卡片。
- * 换了位置时先 onDrop 再 onState(false)：调用者重画之前已经知道新的排法，卡片不会闪回原处。
+ * 拖过之后的那一下松手，浏览器可能还会算成一次点击（按住的和松开的是同一个小格时）：吃掉它，免得拖完顺手复制了。
+ * 只管紧跟着的这一下：下次再按下鼠标，或者松手之后，就不拦了。
  */
-export function cardDrag(container, { onDrop, onNudge, onState }) {
+function swallowClick() {
+  const stop = (event) => {
+    event.stopPropagation();
+    event.preventDefault();
+    off();
+  };
+  const off = () => {
+    removeEventListener('click', stop, true);
+    removeEventListener('pointerdown', off, true);
+    removeEventListener('pointerup', later, true);
+  };
+  const later = () => setTimeout(off, 0);
+  addEventListener('click', stop, true);
+  addEventListener('pointerdown', off, true);
+  addEventListener('pointerup', later, true);
+}
+
+/**
+ * onDrop(id, side, index)：换了位置。side 是第几列，index 是它在那一列里排第几。
+ * onNudge(id, key)：把手上按了方向键。
+ * onState(active)：开始拖、拖完（包括取消）。拖的时候调用者不要重画。
+ * 换了位置时先 onDrop 再 onState(false)：调用者重画之前已经知道新的排法，不会闪回原处。
+ */
+function sortDrag(container, { item, handle, controls, columns: columnSelector }, { onDrop, onNudge, onState }) {
   let drag = null;
 
-  const columns = () => [...container.querySelectorAll(':scope > .col')];
-  const others = (col) => [...col.children].filter((node) => node !== drag.card && node !== drag.slot);
+  const columns = () => (columnSelector ? [...container.querySelectorAll(columnSelector)] : [container]);
+  const others = (col) => [...col.children].filter((node) => node !== drag.card && node !== drag.slot && node.matches(item));
   const spot = () => {
     const col = drag.slot.parentElement;
-    return { side: columns().indexOf(col), index: [...col.children].filter((node) => node !== drag.card).indexOf(drag.slot) };
+    return { side: columns().indexOf(col), index: [...col.children].filter((node) => node !== drag.card && (node === drag.slot || node.matches(item))).indexOf(drag.slot) };
   };
 
   /** 鼠标现在指着哪一列。并排时看左右，窄屏上下叠着时看上下。 */
@@ -82,6 +108,7 @@ export function cardDrag(container, { onDrop, onNudge, onState }) {
     container.classList.add('sorting');
     document.documentElement.classList.add('dragging-card');
     getSelection()?.removeAllRanges();
+    swallowClick();
     // 另一列原来是空的话，这时才显示出来，列会变窄：卡片跟着用新的宽度
     const width = slot.getBoundingClientRect().width || rect.width;
     drag.dx = (drag.x - rect.left) * (width / rect.width);
@@ -168,13 +195,13 @@ export function cardDrag(container, { onDrop, onNudge, onState }) {
   const scrolled = () => drag.active && !drag.settling && follow(drag.lastX, drag.lastY);
 
   container.addEventListener('pointerdown', (event) => {
-    if (drag || event.button !== 0 || container.classList.contains('single')) return; // 只有一张卡片时没什么可排的
-    const head = event.target.closest?.(HEAD);
+    if (drag || event.button !== 0 || container.classList.contains('single')) return; // 只有一个时没什么可排的
+    const head = event.target.closest?.(handle);
     if (!head || !container.contains(head)) return;
     const grip = event.target.closest('.grip');
-    // 按钮、开关、链接照常用；触屏上那一条要留着滚页面，只有把手能拖
-    if (!grip && (event.target.closest(CONTROLS) || event.pointerType !== 'mouse')) return;
-    drag = { card: head.parentElement, pointer: event.pointerId, x: event.clientX, y: event.clientY, lastX: event.clientX, lastY: event.clientY, active: false };
+    // 按钮、开关、链接照常用；触屏上要留着滚页面，只有把手能拖
+    if (!grip && (event.target.closest(controls) || event.pointerType !== 'mouse')) return;
+    drag = { card: head.closest(item), pointer: event.pointerId, x: event.clientX, y: event.clientY, lastX: event.clientX, lastY: event.clientY, active: false };
     addEventListener('pointermove', move, { passive: false });
     addEventListener('pointerup', up);
     addEventListener('pointercancel', cancel);
@@ -188,6 +215,10 @@ export function cardDrag(container, { onDrop, onNudge, onState }) {
   container.addEventListener('keydown', (event) => {
     if (!event.target.matches?.('.grip') || !event.key.startsWith('Arrow') || event.altKey || event.ctrlKey || event.metaKey) return;
     event.preventDefault();
-    onNudge?.(event.target.closest('.provider').dataset.id, event.key);
+    onNudge?.(event.target.closest(item).dataset.id, event.key);
   });
 }
+
+export const cardDrag = (container, handlers) => sortDrag(container, CARDS, handlers);
+/** 一串行上下排序。onDrop(id, 0, index)：index 是它在这一串里排第几。 */
+export const rowDrag = (container, handlers) => sortDrag(container, ROWS, handlers);

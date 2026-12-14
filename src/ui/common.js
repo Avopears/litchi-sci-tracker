@@ -1,6 +1,7 @@
 // 弹窗和设置页共用的小工具。
 
 import { getLang, hasEnglish, LANGS, t } from '../core/i18n.js';
+import { TEXT_SIZES } from '../core/store.js';
 
 /** 让后台做一件事（命令见 src/background.js 的 commands）。失败时抛出带原因的错误。 */
 export async function send(cmd, payload = {}) {
@@ -128,15 +129,37 @@ export function applyTheme(setting) {
 // 选的是「跟随系统」时，系统一换，页面跟着换
 systemDark.addEventListener('change', () => applyTheme(themeSetting));
 
+/**
+ * 设置页的字号：写在 <html data-size> 上，样式表按它定一个倍率（ui.css 末尾），并留一份副本给 theme.js。
+ * 只有设置页的样式认这个倍率；弹窗窄，字号是固定的。
+ */
+export function applyTextSize(setting) {
+  const size = TEXT_SIZES.includes(setting) ? setting : 'normal';
+  try {
+    localStorage.setItem('litchi-size', size);
+  } catch {
+    // 存不了副本只是下次打开时字可能先跳一下，不碍事
+  }
+  document.documentElement.dataset.size = size;
+  return size;
+}
+
 /** 小图标：24×24 的线条画，[路径, 是否实心]。 */
 const ICONS = {
   sun: [['M12 7.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9ZM12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4']],
   moon: [['M20.2 14.6A8.6 8.6 0 0 1 9.4 3.8a8.6 8.6 0 1 0 10.8 10.8Z']],
   auto: [['M12 3.2a8.8 8.8 0 1 0 0 17.6 8.8 8.8 0 0 0 0-17.6Z'], ['M12 3.2a8.8 8.8 0 0 1 0 17.6Z', true]],
   globe: [['M12 3.2a8.8 8.8 0 1 0 0 17.6 8.8 8.8 0 0 0 0-17.6ZM3.2 12h17.6M12 3.2c2.4 2.5 3.6 5.4 3.6 8.8s-1.2 6.3-3.6 8.8c-2.4-2.5-3.6-5.4-3.6-8.8s1.2-6.3 3.6-8.8Z']],
+  // 作者信息每一行前面的几个：拖动的把手（六个点）、复制（两张叠着的纸）、修改（铅笔）、删除（垃圾桶）
+  grip: [['M9 4.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3ZM15 4.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3ZM9 10.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3ZM15 10.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3ZM9 16.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3ZM15 16.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Z', true]],
+  copy: [['M10.5 8.5h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2ZM5.5 15.5h-.2a1.8 1.8 0 0 1-1.8-1.8V5.3a1.8 1.8 0 0 1 1.8-1.8h8.4a1.8 1.8 0 0 1 1.8 1.8v.2']],
+  edit: [['M4.5 19.5l.9-4.1L15.9 4.9a1.9 1.9 0 0 1 2.7 0l.5.5a1.9 1.9 0 0 1 0 2.7L8.6 18.6l-4.1.9ZM14 6.8l3.2 3.2']],
+  trash: [['M4.5 7h15M9.5 7V4.8a.8.8 0 0 1 .8-.8h3.4a.8.8 0 0 1 .8.8V7M6.5 7l.8 11.7a1.4 1.4 0 0 0 1.4 1.3h6.6a1.4 1.4 0 0 0 1.4-1.3L17.5 7M10 11v5.5M14 11v5.5']],
+  // 字号：一大一小两个 A
+  text: [['M2.8 19 8.5 5l5.7 14M4.8 14.2h7.4M15 19l3.1-8 3.1 8M16.1 16.2h4']],
 };
 const SVG = 'http://www.w3.org/2000/svg';
-function icon(name) {
+export function icon(name) {
   const svg = document.createElementNS(SVG, 'svg');
   svg.setAttribute('class', 'icon');
   svg.setAttribute('viewBox', '0 0 24 24');
@@ -193,16 +216,18 @@ document.addEventListener('keydown', (event) => event.key === 'Escape' && closeP
 const THEME_GLYPHS = { auto: 'auto', light: 'sun', dark: 'moon' };
 
 /**
- * 右上角的两个图标：主题（跟随系统／浅色／深色）和语言。图标本身就是当前的主题。
+ * 右上角的图标：主题（跟随系统／浅色／深色）和语言；设置页还多一个字号（withSize）。图标本身就是当前的主题。
  * 每次画界面都可以调，设置没变就什么也不做；别的页面改了设置，这里也跟着变。
  */
-export function mountTools(box, settings) {
+export function mountTools(box, settings, { withSize = false } = {}) {
   const theme = THEMES.includes(settings.theme) ? settings.theme : 'auto';
   const lang = LANGS.includes(settings.lang) ? settings.lang : 'auto';
-  const key = `${theme}|${lang}|${getLang()}`;
+  const size = TEXT_SIZES.includes(settings.textSize) ? settings.textSize : 'normal';
+  const key = `${theme}|${lang}|${getLang()}|${withSize ? size : ''}`;
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   applyTheme(theme);
+  if (withSize) applyTextSize(size);
   box.replaceChildren(
     picker({
       glyph: THEME_GLYPHS[theme],
@@ -214,7 +239,7 @@ export function mountTools(box, settings) {
         ['dark', t('深色'), 'moon'],
       ],
       onPick: (value) => {
-        mountTools(box, { ...settings, theme: value });
+        mountTools(box, { ...settings, theme: value }, { withSize });
         send('settings', { patch: { theme: value } }).catch(() => {});
       },
     }),
@@ -233,6 +258,26 @@ export function mountTools(box, settings) {
         location.reload();
       },
     }),
+    ...(withSize
+      ? [
+          picker({
+            glyph: 'text',
+            label: t('字号'),
+            current: size,
+            options: [
+              ['small', t('小')],
+              ['normal', t('标准')],
+              ['large', t('大')],
+              ['larger', t('特大')],
+            ],
+            // 马上生效，不用重新载入
+            onPick: (value) => {
+              mountTools(box, { ...settings, textSize: value }, { withSize });
+              send('settings', { patch: { textSize: value } }).catch(() => {});
+            },
+          }),
+        ]
+      : []),
   );
 }
 

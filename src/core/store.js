@@ -10,7 +10,9 @@ import { cleanLayout } from './layout.js';
 import { merge } from './merge.js';
 
 export const THEMES = ['auto', 'light', 'dark'];
-export const DEFAULT_SETTINGS = { intervalMin: 60, notify: true, lang: 'auto', theme: 'auto', aipSites: [], scicloudSites: [], elsevierTracks: [], cardLayout: null };
+/** 设置页的字号，四档（见 ui.css 末尾「设置页的字号」）。 */
+export const TEXT_SIZES = ['small', 'normal', 'large', 'larger'];
+export const DEFAULT_SETTINGS = { intervalMin: 60, notify: true, lang: 'auto', theme: 'auto', textSize: 'normal', aipSites: [], scicloudSites: [], elsevierTracks: [], cardLayout: null };
 export const INTERVAL_CHOICES = [30, 60, 120, 240, 720];
 
 const area = () => chrome.storage.local;
@@ -45,6 +47,7 @@ export async function getSettings() {
   if (!INTERVAL_CHOICES.includes(merged.intervalMin)) merged.intervalMin = DEFAULT_SETTINGS.intervalMin;
   if (!['auto', 'zh', 'en'].includes(merged.lang)) merged.lang = 'auto';
   if (!THEMES.includes(merged.theme)) merged.theme = 'auto';
+  if (!TEXT_SIZES.includes(merged.textSize)) merged.textSize = 'normal';
   if (!Array.isArray(merged.aipSites)) merged.aipSites = [];
   if (!Array.isArray(merged.elsevierTracks)) merged.elsevierTracks = [];
   if (!Array.isArray(merged.scicloudSites)) merged.scicloudSites = [];

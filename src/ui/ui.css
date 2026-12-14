@@ -270,13 +270,22 @@ html.dragging-card, html.dragging-card * { cursor: grabbing !important; user-sel
 .people-list { margin-top: 6px; }
 .people-list > .note { font-size: 12px; color: var(--muted); padding: 6px 0; } /* 「还没有记」那句话；写 > 是免得碰到备注那一格（它的类名也叫 note） */
 .person { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
-.person:first-child { border-top: 0; }
-/* 一人一行：姓名、邮箱完整显示，单位和备注放不下就省略（鼠标停上去看全的，复制的也是全的）。
-   「复制整行、修改、删除」紧跟在内容后面：推到最右边的话，内容短的那几行要把鼠标挪很远 */
+.person:first-child { border-top-color: transparent; } /* 线留着只是不显示：每一行一样高，拖的时候虚线框才对得上 */
+/* 一人一行，各项一个接一个顺着排，中间只隔一个空：姓名、邮箱、备注完整显示，单位放不下就省略
+   （鼠标停上去看全的，复制的也是全的）。
+   操作（拖动的把手、复制整行、修改、删除）是行首的一排图标：位置固定，各行的姓名从同一处开始；
+   放在内容后面的话，每行长短不一，按钮跟着参差不齐 */
 .person .cells { flex: 0 1 auto; min-width: 0; display: flex; gap: 6px; }
-.person .acts { flex: none; display: flex; gap: 12px; align-items: center; margin-left: 6px; font-size: 12px; }
-.person .acts .link:not(:first-child) { color: var(--muted); }
-.person .acts .link:not(:first-child):hover { color: var(--accent-ink); }
+.person .acts { flex: none; display: flex; gap: 0; align-items: center; }
+.person .icon-btn {
+  flex: none; display: grid; place-items: center; width: 24px; height: 28px; padding: 0;
+  border: 0; border-radius: 6px; background: none; color: var(--muted);
+  transition: background 0.12s, color 0.12s;
+}
+.person .icon-btn:hover { background: var(--raised); color: var(--accent-ink); }
+.person .icon-btn.danger:hover { color: var(--bad); }
+.person .icon-btn.blank { visibility: hidden; }
+.person .icon-btn .icon { width: 16px; height: 16px; }
 .person .copy {
   flex: 0 1 auto; min-width: 48px; padding: 3px 9px; border-radius: 7px; background: var(--raised);
   text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -287,6 +296,23 @@ html.dragging-card, html.dragging-card * { cursor: grabbing !important; user-sel
 .person .copy.name { font-weight: 650; }
 .person .copy:is(.name, .email) { flex-shrink: 0; max-width: 300px; } /* 不能写百分比：这一行的宽度是跟着内容走的，百分比会把它自己算窄 */
 .person .copy.note { color: var(--muted); }
+/* 有单位时让单位去省略，备注尽量显示全（太长的备注自己也有上限） */
+.person:has(.copy.affiliation) .copy.note { flex-shrink: 0; max-width: 240px; }
+/* 拖着排顺序（ui/drag.js 的 rowDrag，只在设置页）：按住一行的任何地方拖，行首的把手是看得见的提示 */
+.people-list.sortable .person { cursor: grab; }
+.people-list.sortable .person :is(.copy, .icon-btn:not(.grip)) { cursor: pointer; }
+.person .grip { cursor: grab; touch-action: none; }
+.people-list.single .grip { display: none; }
+/* 手里的那一行：浮起来，四周用卡片的底色垫出一圈再描边，看着像一张小条 */
+.person.dragging {
+  position: fixed; left: 0; top: 0; z-index: 50; margin: 0; pointer-events: none; will-change: transform;
+  border-top-color: transparent; border-radius: 4px; background: var(--card);
+  box-shadow: 0 0 0 6px var(--card), 0 0 0 7px var(--accent-ink), 0 12px 28px 6px rgba(16, 24, 40, 0.24), 0 3px 8px 6px rgba(16, 24, 40, 0.14);
+}
+.person.dragging .grip { color: var(--accent-ink); }
+.people-list > .drop-slot { border-width: 1.5px; border-radius: 8px; }
+.people-list.sorting { pointer-events: none; }
+.people-list.sorting .person { border-top-color: transparent; } /* 行在滑的时候，分隔线跟着跑不好看 */
 .person .copy.copied, .person.copied .copy { border-color: var(--ok); color: var(--ok); }
 .person.editing .copy { border-color: var(--accent-ink); }
 .people-form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
@@ -309,11 +335,16 @@ html.dragging-card, html.dragging-card * { cursor: grabbing !important; user-sel
 #view-settings .log .line { grid-template-columns: 50px 116px minmax(0, 1fr); }
 @media (max-width: 860px) { #view-settings .cmd { grid-template-columns: 1fr auto; } }
 #view-info .people-list { margin-top: 10px; }
-#view-info .person { gap: 12px; padding: 9px 0; }
-#view-info .person .cells { gap: 8px; }
-#view-info .person .copy { padding: 5px 12px; border-radius: 8px; }
+#view-info .person { gap: 8px; padding: 3px 0; }
+#view-info .person .cells { gap: 6px; }
+#view-info .person .copy { padding: 3px 10px; border-radius: 7px; }
 #view-info .person .copy:is(.name, .email) { max-width: 360px; }
-#view-info .person .acts { gap: 14px; }
+/* 窗口很窄时一行放不下：折到下一行，不往外顶 */
+@media (max-width: 760px) {
+  #view-info .person { align-items: flex-start; }
+  #view-info .person .cells { flex-wrap: wrap; }
+  #view-info .person .copy:is(.name, .email, .note) { flex-shrink: 1; max-width: 100%; }
+}
 #view-info .people-form { gap: 10px; margin-top: 12px; padding-top: 14px; }
 /* 弹窗里的那一份：在稿件上面收成一行，点开才占地方（填表时点开就在眼前，不用往下滚） */
 .popup details.people { padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--card); }
@@ -322,7 +353,9 @@ html.dragging-card, html.dragging-card * { cursor: grabbing !important; user-sel
 .popup details.people[open] { padding-bottom: 4px; }
 .popup details.people > summary .muted { font-weight: 400; }
 /* 弹窗窄，一行放不下：姓名和邮箱一行，单位另起一行，各自放不下再省略 */
-.popup .person { padding: 6px 0; align-items: flex-start; }
+.popup .person { padding: 6px 0; align-items: flex-start; gap: 6px; }
+.popup .person .icon-btn { width: 22px; height: 24px; }
+.popup .person .icon-btn .icon { width: 15px; height: 15px; }
 .popup .person .cells { flex: 1; flex-wrap: wrap; }
 .popup .person .copy { font-size: 12px; padding: 2px 8px; max-width: 100%; }
 .popup .person .copy:is(.name, .email) { flex-shrink: 1; max-width: 100%; }
@@ -469,41 +502,54 @@ html.dragging-card, html.dragging-card * { cursor: grabbing !important; user-sel
 #toast.show { opacity: 0.95; }
 
 /* ---------- 设置页的字号 ----------
-   上面各处写的 11–15px 是给弹窗用的（弹窗窄）。设置页是整页，统一大一号，只有四档：
+   上面各处写的 11–15px 是给弹窗用的（弹窗窄，字号固定）。设置页是整页，统一大一号，只有四档：
      标题 17px · 正文 15px · 次要的（说明、状态、时间）13.5px · 角标 12.5px
-   三页（稿件、账号和作者、设置）和页头都按这四档走；要改设置页的字号只改这一段。 */
-body.options { font-size: 15px; }
+   三页（稿件、账号和作者、设置）和页头都按这四档走；要改设置页的字号只改这一段。
+   页头的「字号」按钮再整体乘一个倍率 --fs（小 0.9、标准 1、大 1.1、特大 1.2），写在 <html data-size> 上。
+   范围只开到这么大：再小，角标就不到 11px；再大，页头一行放不下、两列卡片也太挤。
+   倍率只管字和跟着字走的宽度；图标、标志、留白不变，所以不是把整页放大（那是浏览器自己的 Ctrl +）。 */
+:root { --fs: 1; }
+:root[data-size="small"] { --fs: 0.9; }
+:root[data-size="large"] { --fs: 1.1; }
+:root[data-size="larger"] { --fs: 1.2; }
+body.options { font-size: calc(15px * var(--fs)); }
 /* 页头 */
-.options .topbar h1 { font-size: 20px; }
-.options .tabs a { font-size: 16px; padding-left: 14px; padding-right: 14px; }
-.options .topbar #last-check { font-size: 13.5px; }
+.options .topbar h1 { font-size: calc(20px * var(--fs)); }
+.options .tabs a { font-size: calc(16px * var(--fs)); padding-left: 14px; padding-right: 14px; }
+.options .topbar #last-check { font-size: calc(13.5px * var(--fs)); }
 /* 页头右边三个按钮（主题、语言、全部查一遍）一样高 */
 .options .topbar button.primary { height: 38px; padding: 0 18px; }
 .options .topbar .pick > summary { width: 38px; height: 38px; border-radius: 8px; }
 .options .topbar button.primary { border-radius: 8px; }
 .options .pick .icon { width: 18px; height: 18px; }
 .options .pick .menu { min-width: 164px; }
-.options .pick .menu-title { font-size: 12.5px; }
-.options .pick .menu button { font-size: 14.5px; padding: 7px 9px; }
+.options .pick .menu-title { font-size: calc(12.5px * var(--fs)); }
+.options .pick .menu button { font-size: calc(14.5px * var(--fs)); padding: 7px 9px; }
 /* 按钮、输入框：字跟正文，内边距放宽一点。用 :where 是为了不压过别处专门写的内边距 */
 .options :where(button:not(.link, .copy, .grip)) { padding: 6px 14px; }
 .options :is(input[type=text], input[type=password], select) { padding: 7px 10px; }
 /* 标题 */
-.options h2 { font-size: 14px; }
-.options :is(.card > h3, .help > summary h3) { font-size: 17px; }
-.options .provider h3 { font-size: 16px; }
-.options .provider h3 .site { font-size: 17px; }
-.options .ms-row .title { font-size: 16.5px; }
-.options .stat b { font-size: 20px; }
+.options h2 { font-size: calc(14px * var(--fs)); }
+.options :is(.card > h3, .help > summary h3) { font-size: calc(17px * var(--fs)); }
+.options .provider h3 { font-size: calc(16px * var(--fs)); }
+.options .provider h3 .site { font-size: calc(17px * var(--fs)); }
+.options .ms-row .title { font-size: calc(16.5px * var(--fs)); }
+.options .stat b { font-size: calc(20px * var(--fs)); }
 /* 正文一档里略小的：稿件状态、没有稿件的平台那一排 */
-.options :is(.ms-row .status, .quiet-chip, .quiet-chip .mark, #providers > .note) { font-size: 14.5px; }
-.options :is(.row label, .switch) { font-size: 14px; }
+.options :is(.ms-row .status, .quiet-chip, .quiet-chip .mark, #providers > .note) { font-size: calc(14.5px * var(--fs)); }
+.options :is(.row label, .switch) { font-size: calc(14px * var(--fs)); }
 /* 次要的 */
 .options :is(.hint, .footnote, .filter-bar, h2 .link, .quiet-label, .quiet-chip .muted,
   .provider h3 .muted, .provider .state, .provider .message, .provider .note, .provider .foot,
   .ms-count, .ms-done > summary, .ms-row .facts, .ms-row .when,
-  .people-list > .note, .people-status, .person .acts, .help > summary, .cmd > span) { font-size: 13.5px; }
-.options :is(.help code, .log) { font-size: 13px; }
+  .people-list > .note, .people-status, .help > summary, .cmd > span) { font-size: calc(13.5px * var(--fs)); }
+.options :is(.help code, .log) { font-size: calc(13px * var(--fs)); }
 /* 角标 */
-.options .chip { font-size: 12.5px; line-height: 22px; padding: 0 9px; }
-.options :is(.stat span, .quiet-chip .mark-springer) { font-size: 12.5px; }
+.options .chip { font-size: calc(12.5px * var(--fs)); line-height: calc(22px * var(--fs)); padding: 0 9px; }
+.options :is(.stat span, .quiet-chip .mark-springer) { font-size: calc(12.5px * var(--fs)); }
+/* 跟着字走的宽度：运行记录的时间和来源两列、命令前面的说明、作者信息里姓名邮箱备注的上限 */
+.options #view-settings .log .line { grid-template-columns: calc(50px * var(--fs)) calc(116px * var(--fs)) minmax(0, 1fr); }
+.options #view-settings .cmd { grid-template-columns: calc(190px * var(--fs)) minmax(0, 1fr) auto; }
+@media (max-width: 860px) { .options #view-settings .cmd { grid-template-columns: 1fr auto; } }
+.options #view-info .person .copy:is(.name, .email) { max-width: calc(360px * var(--fs)); }
+.options #view-info .person:has(.copy.affiliation) .copy.note { max-width: calc(240px * var(--fs)); }
