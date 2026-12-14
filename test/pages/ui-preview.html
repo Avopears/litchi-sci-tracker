@@ -7,9 +7,11 @@
   <link rel="stylesheet" href="../../src/ui/ui.css">
 </head>
 <body>
-  <!-- 不装扩展也能看弹窗和设置页长什么样：?page=popup 或 ?page=options。数据全是编的。 -->
+  <!-- 不装扩展也能看弹窗和设置页长什么样：?page=popup 或 ?page=options。数据全是编的。
+       加 &demo 换成一套各平台都正常的示例数据（demo-data.js）；&lang=zh|en、&theme=light|dark 指定语言和主题。 -->
   <script type="module">
     import { installFakeChrome, installFakeFetch } from '../fake-chrome.js';
+    import { demoData } from './demo-data.js';
 
     const page = new URLSearchParams(location.search).get('page') === 'options' ? 'options' : 'popup';
     const realFetch = window.fetch.bind(window);
@@ -58,6 +60,10 @@
         { t: now - 0.2 * hour, source: 'MDPI', level: 'error', message: 'MDPI 的登录已失效，请在 susy.mdpi.com 登录一次' },
       ],
     });
+    const params = new URLSearchParams(location.search);
+    // 截图时不要过渡动画：无界面浏览器可能正好截在颜色过渡的中间
+    if (params.has('demo')) document.head.append(Object.assign(document.createElement('style'), { textContent: '*, *::before, *::after { transition: none !important; animation: none !important; }' }));
+    if (params.has('demo')) await chrome.storage.local.set(demoData(now, { lang: params.get('lang') || 'zh', theme: params.get('theme') || 'auto' }));
     await import('../../src/background.js');
 
     const source = new DOMParser().parseFromString(await (await realFetch(`../../src/ui/${page}.html`)).text(), 'text/html');

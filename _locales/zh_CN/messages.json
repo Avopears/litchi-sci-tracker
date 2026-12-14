@@ -1,4 +1,4 @@
 {
   "name": { "message": "Litchi 投稿追踪" },
-  "description": { "message": "在你自己的浏览器里定时查询 Wiley、MDPI、Optica、Elsevier、IEEE、Springer Nature、Science、AIP 等的投稿状态，状态一变就通知。数据只留在本机。" }
+  "description": { "message": "把你投到各家期刊的稿件状态汇总到一个列表里，在你自己的浏览器里定时查询，状态一变就通知。数据只留在本机。" }
 }
