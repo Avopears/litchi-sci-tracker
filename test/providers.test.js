@@ -2,7 +2,7 @@ import { aipPage } from '../src/parse/aip.js';
 import { fillLogin, loginForm } from '../src/parse/forms.js';
 import { aipSite, normalizeAipHost } from '../src/providers/aip.js';
 import { elsevier, trackId } from '../src/providers/elsevier.js';
-import ieee, { hitToManuscript } from '../src/providers/ieee.js';
+import ieee, { summaryToManuscript } from '../src/providers/ieee.js';
 import { normalizeScicloudCode, scicloudSite } from '../src/providers/scicloud.js';
 import science, { taskToManuscript } from '../src/providers/science.js';
 import springer from '../src/providers/springer.js';
@@ -904,41 +904,97 @@ suite('SciCloud', () => {
 
 // ---------- IEEE ----------
 
-const I_ORIGIN = 'https://ieee.submission.researchexchange.com';
-// 字段名照公开资料写，数值是编的
-const ieeeHit = (code, ref, state, over = {}) => ({ code, journal: { id: 7, name: 'IEEE Transactions on Examples' }, actualStage: { data: { editorialReferenceCode: ref, name: `Paper ${code}`, workflowState: state, dateSubmitted: '2026-11-03T08:00:00Z', modified: '2026-12-01T08:00:00Z', ...over } } });
+const I_ORIGIN = 'https://publishingportal.ieee.org';
+const I_DASH = `${I_ORIGIN}/app/dashboard`;
+const I_API = 'https://api-platform-prod.chronoshub.io/integration/s1/manuscriptSummary';
+// 字段名来自门户自己的页面脚本，数值是编的
+const iJwt = (exp) => `aaa.${btoa(JSON.stringify({ exp })).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_')}.sig`;
+const I_TOKEN = iJwt(Math.floor(Date.now() / 1000) + 3600);
+const iPage = (user = 'user-0001') => `<!doctype html><html><body><div id="app"\r\n      data-customer="IEEE"\r\n      data-session="s1"\r\n      data-user="${user}"\r\n      data-profile-type="Publisher"></div></body></html>`;
+const iItem = (no, status, over = {}) => ({ documentId: `doc-${no}`, documentNo: no, manuscriptTitle: `Paper ${no}`, journalName: 'IEEE Transactions on Examples', journalShortName: 'tex', status, subStatus: status, createdDate: '2026-11-01T08:00:00Z', submittedDate: '2026-11-03T08:00:00Z', ...over });
+const iEnv = (list, { token = I_TOKEN, page = { text: iPage() }, api } = {}) =>
+  fakeEnv((request) => (request.url === I_DASH ? page : request.url.startsWith(I_API) ? api || { json: list } : null), { cookies: { [`${I_ORIGIN}/|platform_token`]: token } });
 
 suite('IEEE', () => {
-  test('接口里的一条 → 稿件；全大写带下划线的状态改成正常写法；草稿不算', () => {
-    const ms = hitToManuscript(ieeeHit('abc-1', 'TEX-2026-11-0123', 'UNDER_REVIEW'));
-    equal([ms.id, ms.ref, ms.journal, ms.title, ms.statusText, resolveStage(ms), ms.url], ['ieee:abc-1', 'TEX-2026-11-0123', 'IEEE Transactions on Examples', 'Paper abc-1', 'Under review', 'review', `${I_ORIGIN}/submission/dashboard`]);
-    equal([new Date(ms.submittedAt).toISOString(), new Date(ms.updatedAt).toISOString()], ['2026-11-03T08:00:00.000Z', '2026-12-01T08:00:00.000Z']);
-    equal(['Major Revision', 'Accept', 'Reject'].map((state) => resolveStage(hitToManuscript(ieeeHit('x', 'R-1', state)))), ['revision', 'accepted', 'rejected']);
-    equal([hitToManuscript(ieeeHit('d-1', '', 'DRAFT', { dateSubmitted: null })), hitToManuscript({}), hitToManuscript(null)], [null, null, null]);
+  test('接口里的一条 → 稿件；拒稿但允许重投的归到「需修改」；草稿不算', () => {
+    const ms = summaryToManuscript(iItem('TEX-2026-11-0123', 'Under Review', { decisionDate: '2026-12-01T08:00:00Z', dueDate: '2026-12-20T08:00:00Z' }));
+    equal([ms.id, ms.ref, ms.journal, ms.title, ms.statusText, resolveStage(ms), ms.url], ['ieee:doc-TEX-2026-11-0123', 'TEX-2026-11-0123', 'IEEE Transactions on Examples', 'Paper TEX-2026-11-0123', 'Under Review', 'review', I_DASH]);
+    equal([ms.submittedAt, ms.updatedAt, ms.extra.decidedAt, ms.extra.dueAt].map((t) => new Date(t).toISOString()), ['2026-11-03T08:00:00.000Z', '2026-12-01T08:00:00.000Z', '2026-12-01T08:00:00.000Z', '2026-12-20T08:00:00.000Z']);
+    const offered = summaryToManuscript(iItem('R-1', 'Rejected', { subStatus: 'Rejected with Resubmit' }));
+    equal([offered.statusText, resolveStage(offered)], ['Resubmission Offered', 'revision']);
+    equal(['Rejected', 'Accepted', 'Accepted (Final Files)', 'In Revision', 'Withdrawn'].map((status) => resolveStage(summaryToManuscript(iItem('R-2', status)))), ['rejected', 'accepted', 'accepted', 'revision', 'withdrawn']);
+    equal(resolveStage(summaryToManuscript(iItem('R-3', 'Processing', { subStatus: 'Submission Postprocessing' }))), 'submitted');
+    equal([summaryToManuscript(iItem('D-1', 'Draft')), summaryToManuscript(iItem('', 'chronosHubSubmitted', { submittedDate: null })), summaryToManuscript({}), summaryToManuscript(null)], [null, null, null, null]);
   });
 
-  test('已登录：一次请求读全，带着浏览器里的登录', async () => {
-    const env = fakeEnv(() => ({ json: { total: 2, hits: [ieeeHit('abc-1', 'TEX-2026-11-0123', 'Under Review'), ieeeHit('abc-2', 'TEX-2025-01-0005', 'Reject'), ieeeHit('d-1', '', 'DRAFT', { dateSubmitted: null })] } }));
+  test('日期：标准写法；斜杠写法里第一个数大于 12 的是日', () => {
+    const at = (value) => {
+      const d = new Date(summaryToManuscript(iItem('R-1', 'Under Review', { submittedDate: value })).submittedAt);
+      return [d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours(), d.getMinutes()];
+    };
+    equal([at('25/12/2026 10:30:00'), at('12/25/2026 10:30:00'), at('03/11/2026')], [[2026, 12, 25, 10, 30], [2026, 12, 25, 10, 30], [2026, 3, 11, 0, 0]]);
+    equal(summaryToManuscript(iItem('R-1', 'Under Review', { submittedDate: 'soon' })).submittedAt, undefined);
+  });
+
+  test('已登录：从网页拿用户编号，把页面存在 Cookie 里的令牌放进请求头，一次读全', async () => {
+    const env = iEnv([iItem('TEX-2026-11-0123', 'Under Review'), iItem('TEX-2026-11-0123', 'Under Review'), iItem('TEX-2025-01-0005', 'Rejected'), iItem('D-1', 'Draft')]);
     const out = await ieee.fetchAll(env);
-    equal([out.manuscripts.map((m) => m.ref), out.complete, out.warnings, env.calls.length, env.calls[0].anonymous], [['TEX-2026-11-0123', 'TEX-2025-01-0005'], true, [], 1, false]);
-    const asked = new URL(env.calls[0].url);
-    equal([asked.origin + asked.pathname, asked.searchParams.get('role'), asked.searchParams.getAll('fields').includes('actualStage.data')], [`${I_ORIGIN}/api/dashboard/2/submissions/_search`, 'author', true]);
+    equal([out.manuscripts.map((m) => m.ref), out.complete, out.warnings, env.cookiesRead], [['TEX-2026-11-0123', 'TEX-2025-01-0005'], true, [], [`${I_ORIGIN}/|platform_token`]]);
+    const [page, api] = env.calls;
+    const asked = new URL(api.url);
+    equal([env.calls.length, page.url, page.anonymous, asked.origin + asked.pathname, Object.fromEntries(asked.searchParams), api.headers.Authorization, api.anonymous], [2, I_DASH, false, I_API, { userId: 'user-0001', s1Profile: 'ieee', profileId: 'ieee' }, `Bearer ${I_TOKEN}`, true]);
+    equal(JSON.stringify([env.data, env.logs]).includes(I_TOKEN), false, '令牌不留下来，也不写进记录');
+    equal(env.logs.some((line) => /登录凭证还能用 (59|60) 分钟/.test(line)), true);
+    equal((await ieee.fetchAll(iEnv([]))).manuscripts, []);
+    equal((await ieee.fetchAll(iEnv(null, { api: { text: '' } }))).manuscripts, [], '一篇也没有时接口可能什么都不回');
   });
 
-  test('没登录（401，或被带去登录页）：提醒登录，不开标签页；回答变样：算改版', async () => {
-    for (const reply of [{ status: 401, text: '' }, { url: 'https://www.ieee.org/profile/public/login', text: '<html><body>Sign in</body></html>' }, { text: '<!doctype html><html></html>' }]) {
-      const env = fakeEnv(() => reply);
+  test('登录凭证过期：开后台标签页让门户续上，只在 IEEE 统一登录页上填账号；续上了接着查', async () => {
+    const cookies = { [`${I_ORIGIN}/|platform_token`]: iJwt(Math.floor(Date.now() / 1000) - 60) };
+    const env = fakeEnv((request) => (request.url === I_DASH ? { text: iPage() } : request.url.startsWith(I_API) ? { json: [iItem('TEX-2026-11-0123', 'Under Review')] } : null), {
+      cookies,
+      tab: async (request) => {
+        equal([request.url, request.fill, request.done, await request.probe()], [`${I_ORIGIN}/app/login`, 'https://services10.ieee.org', undefined, false]);
+        equal([ieee.signIn, ieee.home], [`${I_ORIGIN}/app/login`, I_DASH], '「打开登录页」也去登录入口，不是去仪表盘');
+        cookies[`${I_ORIGIN}/|platform_token`] = I_TOKEN; // 门户的页面在标签页里把令牌续上了
+        return request.probe();
+      },
+    });
+    const out = await ieee.fetchAll(env);
+    equal([out.manuscripts.map((m) => m.ref), env.tabs.length, env.data.tabAt, env.calls.at(-1).headers.Authorization], [['TEX-2026-11-0123'], 1, 0, `Bearer ${I_TOKEN}`]);
+  });
+
+  test('没登录、令牌没有或过期，标签页也续不上：提醒登录，不向后台发请求；没保存账号时标签页一天只开一次', async () => {
+    for (const page of [{ url: `${I_ORIGIN}/app/login`, text: iPage('') }, { text: iPage('') }, { status: 401, text: '' }]) {
+      const env = iEnv([], { page });
       await throws(() => ieee.fetchAll(env), 'signed-out');
-      equal(env.tabs.length, 0);
+      equal([env.calls.every((c) => c.url === I_DASH), env.cookiesRead.length, env.tabs.length, env.data.tabAt > 0], [true, 0, 1, true]);
+      await throws(() => ieee.fetchAll(env), 'signed-out');
+      equal(env.tabs.length, 1, '一天之内不再开');
+      env.data.tabAt = Date.now() - 25 * 3600000;
+      await throws(() => ieee.fetchAll(env), 'signed-out');
+      equal(env.tabs.length, 2);
     }
-    await throws(() => ieee.fetchAll(fakeEnv(() => ({ json: { message: 'moved' } }))), 'changed');
-    await throws(() => ieee.fetchAll(fakeEnv(() => ({ status: 404, json: { hits: [] } }))), 'changed');
+    for (const token of [null, '', 'not a token', '%E0%A4%A', iJwt(Math.floor(Date.now() / 1000) - 60)]) {
+      const env = iEnv([], { token });
+      await throws(() => ieee.fetchAll(env), 'signed-out');
+      equal([env.calls.every((c) => c.url === I_DASH), env.tabs.length], [true, 1]);
+    }
+    // 保存了账号：每次都试，账号用过一回就不再填（runner 管着）
+    const saved = fakeEnv((request) => (request.url === I_DASH ? { text: iPage('') } : null), { credential: { username: 'a@example.org', password: 'pw' } });
+    await throws(() => ieee.fetchAll(saved), 'signed-out');
+    await throws(() => ieee.fetchAll(saved), 'signed-out');
+    equal(saved.tabs.length, 2);
+    const refused = iEnv([], { api: { status: 401, text: '' } });
+    await throws(() => ieee.fetchAll(refused), 'signed-out');
+    equal([refused.calls.length, refused.tabs.length], [2, 0]);
   });
 
-  test('超过一页：说出来，这次不算查全', async () => {
-    const hits = Array.from({ length: 100 }, (_, i) => ieeeHit(`c-${i}`, `R-${i}`, 'Under Review'));
-    const out = await ieee.fetchAll(fakeEnv(() => ({ json: { total: 130, hits } })));
-    equal([out.manuscripts.length, out.complete, out.warnings.length], [100, false, 1]);
+  test('网页或回答变样：算改版，不当成没有稿件', async () => {
+    await throws(() => ieee.fetchAll(iEnv([], { page: { text: '<!doctype html><html><body><div id="root"></div></body></html>' } })), 'changed');
+    await throws(() => ieee.fetchAll(iEnv([], { page: { status: 500, text: 'oops' } })), 'changed');
+    await throws(() => ieee.fetchAll(iEnv(null, { api: { json: { manuscripts: [] } } })), 'changed');
+    await throws(() => ieee.fetchAll(iEnv(null, { api: { status: 500, text: 'oops' } })), 'changed');
   });
 });
 
@@ -1055,7 +1111,7 @@ suite('平台清单', () => {
     const all = allProviders({ aipSites: ['jap.peerx-press.org', 'JAP', 'not a site!'], scicloudSites: ['LPE', 'LPE', '../x'], elsevierTracks: [U1] });
     equal(all.map((p) => p.id), ['wiley', 'mdpi', 'optica', 'elsevier', 'ieee', 'springer', 'science', 'aip:jap.peerx-press.org', 'scicloud:LPE']);
     equal(all.map((p) => isEnabled(p, undefined)), [false, false, false, true, false, false, false, true, true]);
-    equal(all.filter((p) => p.untested).map((p) => p.id), ['ieee', 'springer', 'science'], '没用真实账号验证过的要标出来');
+    equal(all.filter((p) => p.untested).map((p) => p.id), ['springer', 'science'], '没用真实账号验证过的要标出来');
     const list = all.filter((p) => !['ieee', 'springer', 'science', 'scicloud:LPE'].includes(p.id));
     equal([list[3].tracks, list[3].noLogin, list[3].credentialIds, list[3].userPages.test('https://track.authorhub.elsevier.com/')], [[U1], true, [], false]);
     equal(allProviders({}).map((p) => p.id), ['wiley', 'mdpi', 'optica', 'elsevier', 'ieee', 'springer', 'science'], '没加链接时 Elsevier 也在，卡片上才有地方加');

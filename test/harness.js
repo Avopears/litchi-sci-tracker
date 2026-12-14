@@ -46,6 +46,8 @@ export async function runAll() {
   const results = [];
   for (const s of suites) {
     for (const t of s.tests) {
+      // 卡住时看这个就知道停在哪一个测试上
+      globalThis.testProgress = `${s.name} / ${t.name}`;
       try {
         await t.fn();
         results.push({ suite: s.name, name: t.name, pass: true });

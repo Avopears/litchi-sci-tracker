@@ -1,12 +1,16 @@
 // 后台入口（service worker）：定时查询、发通知、响应弹窗和设置页的操作。
 // 浏览器随时会回收它，所以这里不靠内存记事：要记的都在 chrome.storage 里，定时靠 chrome.alarms。
 
+import { prefersDark } from './core/dom.js';
+import { cleanLayout } from './core/layout.js';
 import { closeLeftovers, isRenewalTab, tabMessage } from './core/login-tab.js';
 import { http } from './core/net.js';
+import { deletePerson, mergePeople, movePerson, savePerson } from './core/people.js';
 import { check } from './core/runner.js';
+import { openWith, sealWith } from './core/sealed.js';
 import { applyResults, clearEverything, editManuscripts, getAllProviderState, getManuscripts, getProviderState, getSettings, INTERVAL_CHOICES, log, mutate, patchProviderState, setSettings, THEMES } from './core/store.js';
 import { MINUTE } from './core/util.js';
-import { clearVault, CREDENTIAL_ID, credentialSummary, deleteCredential, setCredential } from './core/vault.js';
+import { clearVault, CREDENTIAL_ID, credentialSummary, deleteCredential, listCredentials, mergeCredentials, setCredential } from './core/vault.js';
 import { LANGS, setLang, t, tx } from './core/i18n.js';
 import { allProviders, enabledProviders, lookup, needsYou, normalizeAipHost, normalizeScicloudCode, trackId } from './providers/index.js';
 
@@ -33,14 +37,26 @@ async function tick() {
   await reschedule();
 }
 
+// ---------- 图标 ----------
+
+// 图标有两套：浅色界面用黑猫（icons/），深色界面用白猫（icons/dark/），黑猫在深色底上看不清。
+// 工具栏图标和通知里的图标跟着浏览器的深浅色换；清单里写的那套（黑猫）用在扩展管理页和商店里，换不了。
+let darkNow = false;
+const iconPath = (size) => `icons/${darkNow ? 'dark/' : ''}${size}.png`;
+
+function useIcons(dark) {
+  darkNow = !!dark;
+  return chrome.action.setIcon({ path: { 16: `/${iconPath(16)}`, 32: `/${iconPath(32)}` } }).catch(() => {});
+}
+
 // ---------- 查询与通知 ----------
 
 const notify = (id, title, message) =>
-  chrome.notifications.create(id, { type: 'basic', iconUrl: chrome.runtime.getURL('icons/128.png'), title, message }).catch(() => {});
+  chrome.notifications.create(id, { type: 'basic', iconUrl: chrome.runtime.getURL(iconPath(128)), title, message }).catch(() => {});
 
 function describe(change) {
   const ms = change.ms;
-  const what = ms.title || ms.ref || t('稿件');
+  const what = ms.title || ms.ref || t('一篇稿件');
   const where = [ms.journal, ms.ref].filter(Boolean).join(' · ');
   if (change.kind === 'status') return [`${tx(ms.statusText)}`, `${what}\n${where}\n${t('原来是：{from}', { from: tx(change.from) || t('（空）') })}`];
   if (change.kind === 'new') return [t('新稿件：{status}', { status: tx(ms.statusText) || t('已出现') }), `${what}\n${where}`];
@@ -76,6 +92,20 @@ async function refreshBadge() {
 }
 
 // ---------- 弹窗和设置页发来的操作 ----------
+
+/** 账号换了（新保存的、导入的）：马上再查一次用得上它、眼下又不正常的平台。 */
+async function recheckWith(ids) {
+  const [settings, states] = await Promise.all([getSettings(), getAllProviderState()]);
+  for (const provider of enabledProviders(settings, states)) {
+    if (provider.credentialIds.some((id) => ids.includes(id)) && states[provider.id]?.status !== 'ok') checkAndTell(provider, { manual: true }).then(reschedule);
+  }
+}
+
+/** 导出的文件里要写的：保存的账号各是哪个平台的。平台已经从设置里移除的，拿账号类型当名字。 */
+async function describeAccounts(list) {
+  const sites = new Map(allProviders(await getSettings()).filter((p) => p.credentialIds[0]).map((p) => [p.credentialIds[0], { site: p.name, url: p.signIn || p.home }]));
+  return list.map((account) => ({ site: account.id, url: '', ...sites.get(account.id), ...account }));
+}
 
 const commands = {
   async check({ id }) {
@@ -157,15 +187,48 @@ const commands = {
     if (!CREDENTIAL_ID.test(id || '')) throw new Error('不认识的账号类型');
     if (!username?.trim() || !password) throw new Error('账号和密码都要填');
     await setCredential(id, username.trim(), password);
-    // 换了账号：马上再查一次用得上它的平台
-    const [settings, states] = await Promise.all([getSettings(), getAllProviderState()]);
-    for (const provider of enabledProviders(settings, states)) {
-      if (provider.credentialIds.includes(id) && states[provider.id]?.status !== 'ok') checkAndTell(provider, { manual: true }).then(reschedule);
-    }
+    await recheckWith([id]);
   },
 
   deleteCredential: ({ id }) => deleteCredential(id),
   credentials: () => credentialSummary(),
+
+  /**
+   * 把保存的账号导出成用口令加密的文件（core/sealed.js），换电脑时用「导入账号」读回来。
+   * 加密在后台做完才交出去：密码明文不到界面上。文件里带着平台名字，方便以后认。
+   */
+  async exportAccounts({ passphrase }) {
+    const list = await listCredentials();
+    if (!list.length) throw new Error('还没有保存任何账号');
+    const file = await sealWith(passphrase, 'accounts', { exportedAt: Date.now(), accounts: await describeAccounts(list) });
+    await log('Litchi', `导出了 ${list.length} 个保存的账号（口令加密的文件）`);
+    return { file, count: list.length };
+  },
+
+  /**
+   * 导出成能直接看的清单。密码明文只在这一处离开后台：要你在设置页点了、又确认过才会走到这里，
+   * 并且在运行记录里留一笔，事后看得到导出过。
+   */
+  async exportAccountsPlain() {
+    const list = await listCredentials();
+    if (!list.length) throw new Error('还没有保存任何账号');
+    await log('Litchi', `导出了 ${list.length} 个保存的账号（明文清单）`, 'warn');
+    return { accounts: await describeAccounts(list) };
+  },
+
+  /** 读回「导出账号」写的文件。本机有同一个平台的账号时，哪边保存得晚用哪边。 */
+  async importAccounts({ file, passphrase }) {
+    const content = await openWith(passphrase, 'accounts', file);
+    const { ids, ...result } = await mergeCredentials(content?.accounts);
+    await log('Litchi', `导入账号：新增 ${result.added} 个，更新 ${result.updated} 个`);
+    if (ids.length) await recheckWith(ids);
+    return result;
+  },
+
+  // 常用作者信息（core/people.js）
+  savePerson: ({ person }) => savePerson(person),
+  deletePerson: ({ id }) => deletePerson(id).then(() => {}),
+  movePerson: ({ id, step }) => movePerson(id, step).then(() => {}),
 
   async settings({ patch }) {
     const next = {};
@@ -173,6 +236,8 @@ const commands = {
     if (typeof patch?.notify === 'boolean') next.notify = patch.notify;
     if (LANGS.includes(patch?.lang)) next.lang = patch.lang;
     if (THEMES.includes(patch?.theme)) next.theme = patch.theme;
+    // 设置页上卡片的排法；null 是恢复自动排列
+    if (patch && 'cardLayout' in patch) next.cardLayout = cleanLayout(patch.cardLayout);
     await setSettings(next);
     if (next.intervalMin) {
       // 间隔改了：按新间隔重排还没到点的查询
@@ -196,7 +261,7 @@ const commands = {
       return all;
     }),
 
-  /** 从备份文件恢复：设置、启用了哪些平台、稿件记录。账号不在备份里。 */
+  /** 从备份文件恢复：设置、启用了哪些平台、稿件记录、常用作者信息。账号不在备份里（那是「导出账号」）。 */
   async restore({ backup }) {
     if (backup?.app !== 'litchi' || typeof backup.manuscripts !== 'object') throw new Error('这不是 Litchi 的备份文件');
     const sites = (backup.settings?.aipSites || []).map(normalizeAipHost).filter(Boolean);
@@ -218,8 +283,9 @@ const commands = {
       }
       return all;
     });
+    const people = await mergePeople(backup.people);
     await reschedule();
-    return { count };
+    return { count, people };
   },
 
   async wipe() {
@@ -235,6 +301,11 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (!message || message.to === 'litchi-offscreen') return false;
   if (message.type === 'litchi:renewal') {
     reply(tabMessage(message, sender));
+    return false;
+  }
+  if (message.type === 'litchi:scheme') {
+    // offscreen 文档说浏览器换了深浅色
+    if (fromOurPages(sender)) useIcons(message.dark);
     return false;
   }
   const command = fromOurPages(sender) && Object.hasOwn(commands, message.cmd) ? commands[message.cmd] : null;
@@ -279,7 +350,7 @@ chrome.notifications.onClicked.addListener(async (notificationId) => {
   chrome.notifications.clear(notificationId);
   if (kind === 'login') {
     const provider = allProviders(await getSettings()).find((p) => p.id === id);
-    if (provider) chrome.tabs.create({ url: provider.home });
+    if (provider) chrome.tabs.create({ url: provider.signIn || provider.home });
   } else if (kind === 'ms') {
     const ms = (await getManuscripts())[id];
     if (ms?.url) chrome.tabs.create({ url: ms.url });
@@ -292,7 +363,7 @@ const recheck = new Map(); // 平台 id → 定时器
 chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
   // 单页应用（Science）登录后只换网址里 # 后面的部分，不会再有一次「加载完成」
   if (!(change.status === 'complete' || change.url) || !tab.url || isRenewalTab(tabId)) return;
-  if (!/^https:\/\/(authors\.wiley\.com|susy\.mdpi\.com|prism\.optica\.org|ieee\.submission\.researchexchange\.com|submission\.springernature\.com|cts\.sciencemag\.org|www\.scicloudcenter\.com|[a-z0-9-]+\.peerx-press\.org)\//.test(tab.url)) return;
+  if (!/^https:\/\/(authors\.wiley\.com|susy\.mdpi\.com|prism\.optica\.org|publishingportal\.ieee\.org|submission\.springernature\.com|cts\.sciencemag\.org|www\.scicloudcenter\.com|[a-z0-9-]+\.peerx-press\.org)\//.test(tab.url)) return;
   const [settings, states] = await Promise.all([getSettings(), getAllProviderState()]);
   for (const provider of enabledProviders(settings, states)) {
     const state = states[provider.id];
@@ -308,3 +379,6 @@ chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
     );
   }
 });
+
+// 后台每次醒来都对一下：浏览器重启、扩展更新之后，工具栏图标会回到清单里写的那套
+prefersDark().then(useIcons, () => {});

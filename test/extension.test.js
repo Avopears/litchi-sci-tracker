@@ -51,6 +51,16 @@ const mdpiState = async () => (await store.getAllProviderState()).mdpi;
 const paper = async () => (await store.getManuscripts())['mdpi:examples-1'];
 
 suite('整体：后台', () => {
+  test('每个平台要保存的账号类型，保险箱都认（新加平台时忘了登记，这里会报出来）', async () => {
+    const { allProviders } = await import('../src/providers/index.js');
+    const ids = allProviders({ aipSites: ['jap.peerx-press.org'], scicloudSites: ['LPE'] }).flatMap((p) => p.credentialIds);
+    equal([ids.includes('ieee'), ids.filter((id) => !vault.CREDENTIAL_ID.test(id))], [true, []]);
+    equal((await send('saveCredential', { id: 'ieee', username: 'someone@example.org', password: 'pw-1' })).ok, true);
+    equal((await vault.getCredential('ieee')).username, 'someone@example.org');
+    equal((await send('deleteCredential', { id: 'ieee' })).ok, true);
+    equal(await vault.getCredential('ieee'), null);
+  });
+
   test('账号保险箱：加密保存，读得回来，界面只看到打码的用户名', async () => {
     await vault.clearVault();
     equal(await vault.getCredential('mdpi'), null);
@@ -171,6 +181,33 @@ suite('整体：后台', () => {
     ok(wait > 11 * 3600000, '没账号：半天后再看');
     await new Promise((r) => setTimeout(r, 50));
     equal(fake.badge.text, '!');
+  });
+
+  test('卡片的排法：存进设置里，乱七八糟的不收，null 恢复自动排列', async () => {
+    equal((await store.getSettings()).cardLayout, null);
+    await send('settings', { patch: { cardLayout: [['mdpi', 'wiley', 'mdpi', 7], ['ieee']] } });
+    equal((await store.getSettings()).cardLayout, [['mdpi', 'wiley'], ['ieee']]);
+    await send('settings', { patch: { notify: true } });
+    equal((await store.getSettings()).cardLayout, [['mdpi', 'wiley'], ['ieee']], '改别的设置不动排法');
+    await send('settings', { patch: { cardLayout: 'sideways' } });
+    equal((await store.getSettings()).cardLayout, null);
+    await send('settings', { patch: { cardLayout: [['wiley'], []] } });
+    await send('settings', { patch: { cardLayout: null } });
+    equal((await store.getSettings()).cardLayout, null);
+  });
+
+  test('图标跟着浏览器的深浅色换：浅色黑猫，深色白猫；网页上的脚本发来的不算', async () => {
+    const light = { 16: '/icons/16.png', 32: '/icons/32.png' };
+    const dark = { 16: '/icons/dark/16.png', 32: '/icons/dark/32.png' };
+    // 后台一醒来就问过 offscreen 文档
+    for (let i = 0; i < 50 && !fake.icon; i++) await new Promise((r) => setTimeout(r, 20));
+    equal(fake.icon, matchMedia('(prefers-color-scheme: dark)').matches ? dark : light);
+    await fake.fromPage({ type: 'litchi:scheme', dark: true }, 'src/offscreen.html');
+    equal(fake.icon, dark);
+    await fake.fromTab({ type: 'litchi:scheme', dark: false }, 9, 'https://example.org/');
+    equal(fake.icon, dark);
+    await fake.fromPage({ type: 'litchi:scheme', dark: false }, 'src/offscreen.html');
+    equal(fake.icon, light);
   });
 
   test('你自己登录后打开网站：马上再查，提醒自动撤掉', async () => {
@@ -299,7 +336,7 @@ suite('整体：后台', () => {
         'other:1': { id: 'other:1', provider: 'other' },
       },
     };
-    equal((await send('restore', { backup })).data, { count: 2 });
+    equal((await send('restore', { backup })).data, { count: 2, people: 0 });
     equal((await store.getSettings()).elsevierTracks, [T1], '追踪链接跟着备份回来');
     const all = await store.getManuscripts();
     equal([all['mdpi:examples-1'].statusText, all['mdpi:examples-2'].stage, all['other:1']], ['Pending major revisions', 'published', undefined]);
@@ -352,5 +389,77 @@ suite('整体：登录标签页', () => {
     await chrome.storage.session.set({ renewals: [{ tabId: tab.id, windowId: null, until: 0 }] });
     await closeLeftovers();
     equal([fake.tabs.has(tab.id), (await chrome.storage.session.get('renewals')).renewals], [false, []]);
+  });
+});
+
+suite('整体：账号导出和常用作者信息', () => {
+  test('导出账号：加密文件里没有明文，清空以后导得回来；口令不对、文件被改过都打不开', async () => {
+    const before = await vault.listCredentials();
+    await vault.clearVault();
+    await send('saveCredential', { id: 'mdpi', username: 'someone@example.org', password: 'pw-MDPI-1' });
+    await send('saveCredential', { id: 'aip:jap.peerx-press.org', username: 'author1', password: '=0012 pw' });
+    equal((await send('exportAccounts', { passphrase: 'short' })).ok, false, '口令太短');
+    equal(await fake.fromTab({ cmd: 'exportAccountsPlain' }, 99, 'https://evil.example/'), undefined, '网页要不到');
+    equal(await fake.fromTab({ cmd: 'exportAccounts', passphrase: 'correct horse battery' }, 99, 'https://evil.example/'), undefined);
+    const { file, count } = (await send('exportAccounts', { passphrase: 'correct horse battery' })).data;
+    const raw = JSON.stringify(file);
+    equal([count, file.app, file.kind, raw.includes('pw-MDPI-1'), raw.includes('someone'), raw.includes('author1')], [2, 'litchi', 'accounts', false, false, false]);
+
+    // 换了一台电脑：保险箱是空的，钥匙也是新的
+    await vault.clearVault();
+    equal((await send('importAccounts', { file, passphrase: 'wrong passphrase' })).error, '打不开：口令不对，或者文件被改过');
+    equal((await send('importAccounts', { file: { ...file, kdf: { ...file.kdf, iterations: 100000 } }, passphrase: 'correct horse battery' })).ok, false);
+    equal((await send('importAccounts', { file: { app: 'litchi', manuscripts: {} }, passphrase: 'correct horse battery' })).error, '这不是 Litchi 导出的账号文件');
+    equal(await vault.listCredentials(), []);
+    equal((await send('importAccounts', { file, passphrase: 'correct horse battery' })).data, { added: 2, updated: 0, kept: 0, skipped: 0 });
+    const back = await vault.getCredential('aip:jap.peerx-press.org');
+    equal([back.username, back.password], ['author1', '=0012 pw']);
+
+    // 本机后来改过密码：再导入旧文件，不能把新的盖掉
+    await send('saveCredential', { id: 'mdpi', username: 'someone@example.org', password: 'pw-MDPI-2' });
+    equal((await send('importAccounts', { file, passphrase: 'correct horse battery' })).data, { added: 0, updated: 0, kept: 2, skipped: 0 });
+    equal((await vault.getCredential('mdpi')).password, 'pw-MDPI-2');
+    // 反过来：文件比本机新，用文件里的；不认识的、缺密码的跳过
+    const merged = await vault.mergeCredentials([{ id: 'mdpi', username: 'new@example.org', password: 'pw-MDPI-3', savedAt: Date.now() + 5 }, { id: 'bank', username: 'a', password: 'b' }, { id: 'wiley', username: 'w', password: '' }, null]);
+    equal([merged.added, merged.updated, merged.kept, merged.skipped, merged.ids, (await vault.getCredential('mdpi')).username], [0, 1, 0, 3, ['mdpi'], 'new@example.org']);
+
+    // 明文清单：密码原样给出来，运行记录里记一笔，但记录里没有密码
+    const plain = (await send('exportAccountsPlain')).data.accounts;
+    const mdpi = plain.find((account) => account.id === 'mdpi');
+    equal([plain.length, mdpi.site, /mdpi\.com/.test(mdpi.url), mdpi.username, mdpi.password, plain.find((account) => account.id !== 'mdpi').password], [2, 'MDPI', true, 'new@example.org', 'pw-MDPI-3', '=0012 pw']);
+    const lines = await store.read('log', []);
+    equal([lines.some((line) => line.level === 'warn' && line.message === '导出了 2 个保存的账号（明文清单）'), JSON.stringify(lines).includes('pw-MDPI'), JSON.stringify(lines).includes('0012')], [true, false, false]);
+
+    await vault.clearVault();
+    equal((await send('exportAccounts', { passphrase: 'correct horse battery' })).error, '还没有保存任何账号');
+    await vault.mergeCredentials(before);
+    equal((await vault.listCredentials()).map((c) => c.id), before.map((c) => c.id), '别的测试存的账号放回去');
+  });
+
+  test('常用作者信息：加、改、挪、删；网页碰不到；备份恢复时不重复加', async () => {
+    const people = await import('../src/core/people.js');
+    const names = async () => (await people.getPeople()).map((person) => person.name);
+    await chrome.storage.local.remove('people');
+    const a = (await send('savePerson', { person: { name: '  Zhang   San ', email: 'zs@example.org', affiliation: 'School of Examples, Example University', junk: 1 } })).data;
+    equal([a.name, a.email, a.junk, /^p\w+$/.test(a.id)], ['Zhang San', 'zs@example.org', undefined, true]);
+    const b = (await send('savePerson', { person: { name: 'Li Si', email: 'ls@example.org' } })).data;
+    equal((await send('savePerson', { person: { name: ' ', email: '' } })).error, '姓名、邮箱、单位至少填一项');
+    await send('savePerson', { person: { ...a, note: '0000-0000-0000-0000' } });
+    equal((await people.getPeople()).map((person) => [person.name, person.note]), [['Zhang San', '0000-0000-0000-0000'], ['Li Si', '']], '带着编号来是改，不是再加一个');
+    await send('movePerson', { id: b.id, step: -1 });
+    await send('movePerson', { id: b.id, step: -1 });
+    equal(await names(), ['Li Si', 'Zhang San'], '挪到头了就不动');
+    equal(await fake.fromTab({ cmd: 'deletePerson', id: a.id }, 99, 'https://evil.example/'), undefined);
+    equal((await names()).length, 2);
+
+    const backup = { app: 'litchi', manuscripts: {}, people: [{ id: 'old', name: 'zhang san', email: 'ZS@example.org', affiliation: 'School of Examples, Example University', note: '0000-0000-0000-0000' }, { id: b.id, name: 'Zhao Liu' }, { name: 'Wang Wu', email: 'ww@example.org' }, 'junk', { name: '' }] };
+    equal((await send('restore', { backup })).data, { count: 0, people: 2 });
+    const all = await people.getPeople();
+    equal([all.map((person) => person.name), new Set(all.map((person) => person.id)).size], [['Li Si', 'Zhang San', 'Zhao Liu', 'Wang Wu'], 4]);
+    equal((await send('restore', { backup })).data.people, 0, '再恢复一次，一个也不多');
+
+    await send('deletePerson', { id: b.id });
+    equal(await names(), ['Zhang San', 'Zhao Liu', 'Wang Wu']);
+    await chrome.storage.local.remove('people');
   });
 });

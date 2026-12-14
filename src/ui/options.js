@@ -1,9 +1,14 @@
+import { arrange, nudge, place } from '../core/layout.js';
 import { STAGES } from '../core/stage.js';
+import { getPeople } from '../core/people.js';
 import { getAllProviderState, getManuscripts, getSettings, read } from '../core/store.js';
 import { allProviders, isChecked, isEnabled } from '../providers/index.js';
 import { setLang, t, tx } from '../core/i18n.js';
 import { LOGOS } from './logos.js';
-import { ago, clock, day, el, mountTools, onDataChange, send, statusOf, translatePage } from './common.js';
+import { accountsPanel } from './accounts.js';
+import { ago, clock, day, el, mountTools, onDataChange, saveFile, send, statusOf, translatePage } from './common.js';
+import { cardDrag, glide } from './drag.js';
+import { peoplePanel } from './people.js';
 
 const $ = (id) => document.getElementById(id);
 const toastBox = $('toast');
@@ -32,6 +37,7 @@ const ACCOUNT_HELP = {
   wiley: 'Wiley 统一登录（wiley.scienceconnect.io）的邮箱和密码。用 Google、ORCID 等方式登录的不用填，登录失效时会提醒你自己登录。',
   mdpi: 'MDPI（auth.mdpi.com）的邮箱和密码。',
   optica: 'Optica 投稿系统 Prism（prism.optica.org）的邮箱和密码。',
+  ieee: 'IEEE 账号（IEEE Account）的邮箱和密码，只会填进 IEEE 统一登录页（services10.ieee.org）。',
   aip: '这本期刊投稿网站的用户名和密码。',
   scicloud: '这本期刊在 SciCloud（scicloudcenter.com）上的账号和密码。它的登录放久了会自己失效，建议保存。',
 };
@@ -50,8 +56,22 @@ const FILTERS = {
 const openDone = new Set();
 /** 没有进行中稿件的平台平时收成一个小标签；这里记着被点开成卡片的。 */
 const expanded = new Set();
+/** 卡片的排法：存下来的（null 是没排过），和现在页面上实际的两列。 */
+let savedLayout = null;
+let shownLayout = [[], []];
+let knownIds = new Set();
+/** 页面上现有的卡片和估的高度：挪完一张，不等重画就能算出新的两列。 */
+let shownCards = [];
+/** 正在拖卡片。这时不重画，免得把拖到一半的卡片换掉。 */
+let sorting = false;
+/** 刚挪过，卡片还在滑：滑完再重画。 */
+let gliding = 0;
+/** 挪过但还没存完的次数。这期间以内存里的排法为准，存储里那份还是旧的。 */
+let unsaved = 0;
+/** 重画要先读存储，是异步的：后开始的一次读到的更新，先开始的那次就不用画了。 */
+let renderTurn = 0;
 
-const UNTESTED = '这个平台还没有用真实稿件验证过，结果不对的话请看页面底部的运行记录。';
+const UNTESTED = '这个平台还没有用真实稿件验证过，结果不对的话请看「设置」里的运行记录。';
 
 /** 有官方标志的平台用标志（logos.js）；每次画界面时复制一份现成的，不用再读文件。 */
 const logoArt = {};
@@ -271,7 +291,7 @@ function providerCard(provider, state, list, foldable = false) {
   const failed = enabled && state.status && state.status !== 'ok';
   const needsYou = state.status === 'signed-out' || state.status === 'rejected';
   const messages = [
-    failed && el('div', { class: `message${provider.briefSession && state.status === 'signed-out' ? ' quiet' : tone === 'warn' ? ' warn' : ''}` }, tx(state.message), needsYou ? ' ' : null, needsYou ? el('a', { href: provider.home, target: '_blank', rel: 'noreferrer' }, t('打开登录页')) : null),
+    failed && el('div', { class: `message${provider.briefSession && state.status === 'signed-out' ? ' quiet' : tone === 'warn' ? ' warn' : ''}` }, tx(state.message), needsYou ? ' ' : null, needsYou ? el('a', { href: provider.signIn || provider.home, target: '_blank', rel: 'noreferrer' }, t('打开登录页')) : null),
     ...(enabled ? state.warnings || [] : []).map((warning) => el('div', { class: 'message warn' }, tx(warning))),
     // 连着两次以上连不上：多半不是网站临时抽风，给个去处
     enabled && provider.untested && el('div', { class: 'message quiet' }, t(UNTESTED)),
@@ -279,10 +299,11 @@ function providerCard(provider, state, list, foldable = false) {
   ].filter(Boolean);
   return el(
     'div',
-    { class: `card provider${enabled ? '' : ' off'}` },
+    { class: `card provider${enabled ? '' : ' off'}`, 'data-id': provider.id },
     el(
       'div',
       { class: 'head' },
+      el('button', { class: 'grip', title: t('按住拖动，调整卡片的位置；选中后也可以按方向键'), 'aria-label': t('调整 {name} 的位置', { name: provider.name }) }),
       el(
         'div',
         { class: 'who' },
@@ -349,20 +370,23 @@ const typing = () => {
 };
 
 async function render() {
+  const turn = ++renderTurn;
   const [settings, states, lines, all] = await Promise.all([getSettings(), getAllProviderState(), read('log', []), getManuscripts()]);
-  credentials = await send('credentials').catch(() => ({}));
+  const accounts = await send('credentials').catch(() => ({}));
+  if (turn !== renderTurn) return;
+  credentials = accounts;
   const providers = allProviders(settings);
   const enabled = providers.filter((p) => isEnabled(p, states[p.id]));
   const shown = new Set(enabled.map((p) => p.id));
   const visible = Object.values(all).filter((m) => shown.has(m.provider));
-  if (!typing()) {
+  if (!typing() && !sorting && !gliding) {
     const byProvider = {};
     for (const m of Object.values(all)) (byProvider[m.provider] ||= []).push(m);
     // 两列各自往下排（不按行对齐，高矮不一的卡片之间就不会留空）。
-    // 每张卡片放进当前较矮的一列；高度按要显示的行数估，数据不变时位置就不变。
+    // 没排过时每张卡片放进当前较矮的一列，高度按要显示的行数估；你拖过之后照你排的来（core/layout.js）。
     // 没有进行中稿件的平台不占卡片，收成下面一排小标签，点开才展开。
     const columns = [el('div', { class: 'col' }), el('div', { class: 'col' })];
-    const heights = [0, 0];
+    const cards = [];
     const chips = [];
     for (const provider of providers) {
       const list = byProvider[provider.id] || [];
@@ -375,14 +399,23 @@ async function render() {
         chips.push(quietChip(provider, state, list));
         continue;
       }
-      const side = heights[1] < heights[0] ? 1 : 0;
-      columns[side].append(providerCard(provider, state, list, quiet));
       const foot = on && provider.noLogin ? 2 + provider.tracks.length * 0.5 : on ? 1 : 0;
-      heights[side] += 2 + rows * 2 + foot + (on && state.status && state.status !== 'ok' ? 1 : 0) + (on ? (state.warnings || []).length : 0);
+      const weight = 2 + rows * 2 + foot + (on && state.status && state.status !== 'ok' ? 1 : 0) + (on ? (state.warnings || []).length : 0);
+      cards.push({ id: provider.id, weight, node: providerCard(provider, state, list, quiet) });
     }
-    const cards = columns[0].childElementCount + columns[1].childElementCount;
-    $('providers').replaceChildren(...(cards || filter ? columns : [el('p', { class: 'note' }, t('现在没有进行中的稿件。'))]));
-    $('quiet').replaceChildren(...(chips.length ? [el('span', { class: 'quiet-label' }, cards ? t('没有进行中稿件的平台') : t('平台')), ...chips] : []));
+    if (!unsaved) savedLayout = settings.cardLayout;
+    knownIds = new Set(providers.map((p) => p.id));
+    shownCards = cards.map(({ id, weight }) => ({ id, weight }));
+    shownLayout = arrange(cards, savedLayout);
+    const gripOn = document.activeElement?.matches?.('#providers .grip') ? document.activeElement.closest('.provider').dataset.id : null;
+    const nodes = new Map(cards.map((card) => [card.id, card.node]));
+    shownLayout.forEach((ids, side) => columns[side].append(...ids.map((id) => nodes.get(id))));
+    $('providers').replaceChildren(...(cards.length || filter ? columns : [el('p', { class: 'note' }, t('现在没有进行中的稿件。'))]));
+    $('providers').classList.toggle('single', cards.length < 2);
+    // 用方向键挪卡片时焦点在把手上；卡片是重新画的，把焦点放回新的把手，才能接着按
+    if (gripOn) [...document.querySelectorAll('#providers .provider')].find((card) => card.dataset.id === gripOn)?.querySelector('.grip')?.focus();
+    $('reset-layout').hidden = !savedLayout;
+    $('quiet').replaceChildren(...(chips.length ? [el('span', { class: 'quiet-label' }, cards.length ? t('没有进行中稿件的平台') : t('平台')), ...chips] : []));
     $('quiet').hidden = !chips.length;
   }
   $('stats').replaceChildren(...stats(visible));
@@ -392,6 +425,8 @@ async function render() {
   const busy = checked.some((p) => statusOf(states[p.id])[0] === 'busy');
   $('check-all').disabled = busy || !checked.length;
   $('check-all').textContent = busy ? t('查询中…') : t('全部查一遍');
+  const lastCheck = Math.max(0, ...checked.map((p) => states[p.id]?.checkedAt || 0));
+  $('last-check').textContent = lastCheck ? t('{when}查询过', { when: ago(lastCheck) }) : '';
   $('interval').value = String(settings.intervalMin);
   $('notify').checked = settings.notify;
   mountTools($('tools'), settings);
@@ -403,7 +438,57 @@ async function render() {
   );
   if (!lines.length) $('log').textContent = t('还没有记录。');
   $('log-note').textContent = lines.length ? t('{n} 条 · 最近一条 {when}', { n: Math.min(lines.length, 120), when: ago(lines.at(-1).t) }) : '';
+  drawAccounts();
+  drawPeople();
 }
+
+/**
+ * 卡片换了位置。马上照新的排法摆好（连着按方向键时，下一下就从新位置算起），再去存；
+ * 存的是异步的，这期间重画也用内存里这份，卡片不会闪回原处。只记这台电脑上现有的平台。
+ */
+async function moveCard(id, side, index) {
+  const next = place(savedLayout, shownLayout, id, side, index).map((ids) => ids.filter((other) => knownIds.has(other)));
+  savedLayout = next;
+  shownLayout = arrange(shownCards, next);
+  const box = $('providers');
+  const columns = [...box.querySelectorAll(':scope > .col')];
+  const nodes = new Map([...box.querySelectorAll('.provider')].map((card) => [card.dataset.id, card]));
+  // 拖过来的已经在位置上了，不用动；用方向键挪的在这里滑过去
+  const onPage = columns.map((col) => [...col.children].map((card) => card.dataset.id));
+  if (JSON.stringify(onPage) !== JSON.stringify(shownLayout)) {
+    const focused = document.activeElement;
+    glide([...nodes.values()], () => shownLayout.forEach((ids, at) => columns[at]?.replaceChildren(...ids.map((other) => nodes.get(other)).filter(Boolean))));
+    if (focused !== document.activeElement && focused?.isConnected) focused.focus(); // 挪动会让把手丢掉焦点
+  }
+  $('reset-layout').hidden = false;
+  clearTimeout(gliding);
+  gliding = setTimeout(() => {
+    gliding = 0;
+    render();
+  }, 200);
+
+  unsaved++;
+  try {
+    await send('settings', { patch: { cardLayout: next } });
+  } catch (e) {
+    toast(tx(e.message || String(e)));
+  }
+  // 没存上的话，这次重画读回存储里原来的排法，页面和实际存的保持一致
+  if (!--unsaved) render();
+}
+
+cardDrag($('providers'), {
+  onState: (active) => {
+    sorting = active;
+    if (!active) render();
+  },
+  onDrop: moveCard,
+  onNudge: (id, key) => {
+    const to = nudge(shownLayout, id, key);
+    if (to) moveCard(id, to.side, to.index);
+  },
+});
+$('reset-layout').addEventListener('click', () => !unsaved && run(() => send('settings', { patch: { cardLayout: null } }), '已恢复自动排列').then(render));
 
 $('add-site').addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -412,11 +497,13 @@ $('add-site').addEventListener('submit', async (event) => {
     expanded.add(added.id);
     $('site-input').value = '';
     $('site-input').blur();
+    goTo('main'); // 新加的期刊网站在稿件那一页
     render();
   }
 });
 function openNetHelp() {
   const help = $('net-help');
+  goTo('settings');
   help.open = true;
   help.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
@@ -426,12 +513,35 @@ for (const button of document.querySelectorAll('[data-copy]')) {
   });
 }
 
+// 三页：稿件（默认）、账号和作者（#info）、设置（#settings）。同一个网页里换着显示，页头的标签是普通链接，
+// 所以浏览器的后退键、刷新都认得现在在哪一页
+const VIEWS = { '#info': 'info', '#settings': 'settings' };
+function showView() {
+  const view = VIEWS[location.hash] || 'main';
+  for (const tab of document.querySelectorAll('#tabs a')) tab.toggleAttribute('aria-current', tab.dataset.view === view);
+  if (document.body.dataset.view === view) return;
+  document.body.dataset.view = view;
+  scrollTo(0, 0);
+  // 新的一页淡入。动画播完就把记号摘掉：拖卡片时卡片是按窗口定位的，外面不能留着变形
+  const page = $(`view-${view}`);
+  page.classList.add('entering');
+  page.addEventListener('animationend', () => page.classList.remove('entering'), { once: true });
+  setTimeout(() => page.classList.remove('entering'), 400);
+}
+/** 换到某一页（给别处的按钮用）。 */
+function goTo(view) {
+  location.hash = view === 'main' ? '' : view;
+  showView();
+}
+addEventListener('hashchange', showView);
+showView();
+
 $('check-all').addEventListener('click', () => run(() => send('check')));
 $('interval').addEventListener('change', (event) => run(() => send('settings', { patch: { intervalMin: Number(event.target.value) } }), '已保存'));
 $('notify').addEventListener('change', (event) => run(() => send('settings', { patch: { notify: event.target.checked } }), '已保存'));
 
 $('export').addEventListener('click', async () => {
-  const [settings, states, manuscripts] = await Promise.all([getSettings(), getAllProviderState(), getManuscripts()]);
+  const [settings, states, manuscripts, people] = await Promise.all([getSettings(), getAllProviderState(), getManuscripts(), getPeople()]);
   const backup = {
     app: 'litchi',
     version: chrome.runtime.getManifest().version,
@@ -439,10 +549,9 @@ $('export').addEventListener('click', async () => {
     settings,
     enabled: Object.fromEntries(allProviders(settings).map((p) => [p.id, isEnabled(p, states[p.id])])),
     manuscripts,
+    people,
   };
-  const link = el('a', { href: URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' })), download: `litchi-backup-${day(Date.now())}.json` });
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  saveFile(`litchi-backup-${day(Date.now())}.json`, JSON.stringify(backup, null, 2), 'application/json');
 });
 $('import').addEventListener('click', () => $('import-file').click());
 $('import-file').addEventListener('change', async (event) => {
@@ -451,12 +560,12 @@ $('import-file').addEventListener('change', async (event) => {
   if (!file) return;
   await run(
     async () => send('restore', { backup: JSON.parse(await file.text()) }),
-    (r) => t('已恢复，补回 {n} 篇稿件记录', { n: r.count }),
+    (r) => t('已恢复，补回 {n} 篇稿件记录', { n: r.count }) + (r.people ? t('、{n} 条作者信息', { n: r.people }) : ''),
   );
   render();
 });
 $('wipe').addEventListener('click', async () => {
-  if (!confirm(t('清空所有数据？稿件记录、设置和保存的账号都会删掉，不能恢复。'))) return;
+  if (!confirm(t('清空所有数据？稿件记录、设置、保存的账号和常用作者信息都会删掉，不能恢复。'))) return;
   await run(() => send('wipe'), '已清空');
   render();
 });
@@ -466,6 +575,9 @@ const language = setLang((await getSettings()).lang);
 document.documentElement.lang = language === 'zh' ? 'zh-CN' : 'en';
 translatePage();
 mountTools($('tools'), await getSettings());
+// 这两块自己管自己的表单，要等语言定下来再画
+const drawAccounts = accountsPanel($('accounts'), { say: toast });
+const drawPeople = peoplePanel($('people'), { editable: true, say: toast });
 
 onDataChange(render);
 render();

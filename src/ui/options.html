@@ -6,25 +6,50 @@
   <script src="theme.js"></script>
   <link rel="stylesheet" href="ui.css">
 </head>
-<body class="options">
+<body class="options" data-view="main">
   <div class="page">
     <header class="topbar">
-      <img src="../../icons/48.png" alt="">
-      <div class="name">
-        <h1>Litchi 投稿追踪</h1>
-        <p class="muted">定时用你浏览器里已有的登录查询投稿状态。所有数据只存在这台电脑上，不经过任何第三方服务器。</p>
-      </div>
-      <div class="stats" id="stats"></div>
+      <img class="on-light" src="../../icons/48.png" alt=""><img class="on-dark" src="../../icons/dark/48.png" alt="">
+      <h1>Litchi 投稿追踪</h1>
+      <!-- 三页在同一个网页里换着显示（options.js 的 showView），网址后面的 #info、#settings 记着是哪一页 -->
+      <nav class="tabs" id="tabs" aria-label="页面">
+        <a href="#" data-view="main">稿件</a>
+        <a href="#info" data-view="info">账号和作者</a>
+        <a href="#settings" data-view="settings">设置</a>
+      </nav>
+      <span class="spacer"></span>
+      <span class="muted" id="last-check"></span>
       <div class="tools" id="tools"></div>
       <button class="primary" id="check-all" title="把启用的平台都查一遍">全部查一遍</button>
     </header>
 
-    <h2>平台和稿件</h2>
-    <div class="filter-bar" id="filter-bar" hidden></div>
-    <div class="columns" id="providers"></div>
-    <div class="quiet" id="quiet" hidden></div>
+    <div class="view" id="view-main">
+      <div class="section-head">
+        <h2>平台和稿件<button class="link" id="reset-layout" hidden>恢复自动排列</button></h2>
+        <div class="stats" id="stats"></div>
+      </div>
+      <div class="filter-bar" id="filter-bar" hidden></div>
+      <div class="columns" id="providers"></div>
+      <div class="quiet" id="quiet" hidden></div>
+    </div>
 
-    <h2>设置</h2>
+    <div class="view" id="view-info">
+      <h2>账号和作者信息</h2>
+      <div class="grid">
+        <div class="card">
+          <h3>常用作者信息</h3>
+          <p class="hint">投稿时反复要填的姓名、邮箱、单位。点一下就复制；点工具栏上的图标，弹窗里也有。只存在这台电脑上。</p>
+          <div id="people"></div>
+        </div>
+        <div class="card">
+          <h3>保存的账号</h3>
+          <div id="accounts"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="view" id="view-settings">
+      <h2>设置</h2>
     <div class="grid three">
       <div class="card">
         <h3>查询频率</h3>
@@ -62,7 +87,7 @@
           <span class="spacer"></span>
           <button id="wipe">清空所有数据</button>
         </div>
-        <p class="hint">备份里有设置、稿件记录和 Elsevier 追踪链接，没有账号密码。恢复后账号要重新填。</p>
+        <p class="hint">备份里有设置、稿件记录、Elsevier 追踪链接和常用作者信息，没有账号密码：账号在「账号和作者信息」里单独导出。</p>
       </div>
     </div>
 
@@ -80,6 +105,9 @@
       <summary><h3>运行记录</h3><span class="muted" id="log-note"></span></summary>
       <div class="log" id="log"></div>
     </details>
+    </div>
+
+    <p class="footnote muted">定时用你浏览器里已有的登录查询投稿状态。所有数据只存在这台电脑上，不经过任何第三方服务器。</p>
   </div>
   <div id="toast"></div>
   <script type="module" src="options.js"></script>

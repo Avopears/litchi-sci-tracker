@@ -1,4 +1,4 @@
-// 只在 Wiley、MDPI、Optica、AIP、SciCloud 的登录网站上运行。平时什么都不做：先问后台「这个标签页是不是你为了
+// 只在 Wiley、MDPI、Optica、IEEE、AIP、SciCloud 的登录网站上运行。平时什么都不做：先问后台「这个标签页是不是你为了
 // 重新登录开的」，不是就立刻结束。是的话，用你保存的账号填登录表单并提交。
 // 密码由后台决定给不给，一次登录只给一回（见 src/core/login-tab.js）。
 (() => {
@@ -43,7 +43,7 @@
 
   // 看得见、而且写着字的错误提示
   const errorShown = () =>
-    [...document.querySelectorAll('[role=alert], p.Mui-error, .alert-danger, .invalid-feedback, .error-message')].some(
+    [...document.querySelectorAll('[role=alert], p.Mui-error, .alert-danger, .invalid-feedback, .error-message, .loginErrorMessage')].some(
       (el) => visible(el) && el.textContent.trim().length > 3,
     );
 

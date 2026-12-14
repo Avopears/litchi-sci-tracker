@@ -6,7 +6,7 @@ import { locked, read } from './store.js';
 
 const DB_NAME = 'litchi-vault';
 const KEY_STORE = 'keys';
-export const CREDENTIAL_ID = /^(wiley|mdpi|optica|aip(:[a-z0-9-]{1,63}\.peerx-press\.org)?|scicloud:[A-Za-z0-9_-]{2,24})$/;
+export const CREDENTIAL_ID = /^(wiley|mdpi|optica|ieee|aip(:[a-z0-9-]{1,63}\.peerx-press\.org)?|scicloud:[A-Za-z0-9_-]{2,24})$/;
 
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -96,6 +96,46 @@ const mask = (name) => {
 export async function credentialSummary() {
   const all = await locked(open).catch(() => ({}));
   return Object.fromEntries(Object.entries(all).map(([id, c]) => [id, { username: mask(c.username), savedAt: c.savedAt }]));
+}
+
+/**
+ * 全部账号，带密码明文：只给「导出账号」用，在后台里用完就扔。
+ * 和上面不一样，保险箱打不开时这里报错，不当成「一个也没有」：导出一个空文件会让人以为备份好了。
+ */
+export async function listCredentials() {
+  const all = await locked(open);
+  return Object.entries(all).map(([id, c]) => ({ id, username: c.username, password: c.password, savedAt: c.savedAt || 0 }));
+}
+
+/**
+ * 把导入的账号并进来。本机没有的加上；本机有的，哪边保存得晚用哪边（一样晚就留本机的）。
+ * 不认识的账号类型、缺账号或密码的跳过。返回 { added, updated, kept, skipped, ids }，ids 是这次写进去的。
+ */
+export function mergeCredentials(incoming) {
+  return locked(async () => {
+    const all = await open().catch(() => ({}));
+    const result = { added: 0, updated: 0, kept: 0, skipped: 0, ids: [] };
+    const seen = new Set();
+    for (const item of Array.isArray(incoming) ? incoming.slice(0, 500) : []) {
+      const id = item?.id;
+      const ok = typeof id === 'string' && CREDENTIAL_ID.test(id) && !seen.has(id) && typeof item.username === 'string' && item.username.trim() && typeof item.password === 'string' && item.password;
+      if (!ok || item.username.length > 300 || item.password.length > 1000) {
+        result.skipped++;
+        continue;
+      }
+      seen.add(id);
+      const savedAt = Number.isFinite(item.savedAt) && item.savedAt > 0 ? Math.min(item.savedAt, Date.now()) : 0;
+      if (all[id] && (all[id].savedAt || 0) >= savedAt) {
+        result.kept++;
+        continue;
+      }
+      result[all[id] ? 'updated' : 'added']++;
+      result.ids.push(id);
+      all[id] = { username: item.username.trim(), password: item.password, savedAt: savedAt || Date.now() };
+    }
+    if (result.ids.length) await seal(all);
+    return result;
+  });
 }
 
 export function clearVault() {

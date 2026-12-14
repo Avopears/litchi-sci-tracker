@@ -93,6 +93,7 @@ export function installFakeChrome() {
     action: {
       setBadgeText: async ({ text }) => void (fake.badge.text = text),
       setBadgeBackgroundColor: async () => {},
+      setIcon: async ({ path }) => void (fake.icon = path),
     },
     cookies: {
       get: async ({ url, name }) => (fake.cookies[`${url}|${name}`] ? { name, value: fake.cookies[`${url}|${name}`] } : null),

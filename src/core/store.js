@@ -1,14 +1,16 @@
 // 本机数据，全部在 chrome.storage.local：
 //   ms        { 稿件 id: 记录 }
 //   prov      { 平台 id: 运行状态 }（enabled、status、message、okAt、nextAt、data: 适配器自己的数据……）
-//   settings  设置（含你添加的 AIP、SciCloud 期刊网站和 Elsevier 追踪编号）
+//   settings  设置（含你添加的 AIP、SciCloud 期刊网站和 Elsevier 追踪编号，还有设置页上卡片的排法）
 //   log       运行日志，最多 300 条
 //   vault     加密的账号（见 vault.js）
+//   people    常用作者信息（见 people.js）
 
+import { cleanLayout } from './layout.js';
 import { merge } from './merge.js';
 
 export const THEMES = ['auto', 'light', 'dark'];
-export const DEFAULT_SETTINGS = { intervalMin: 60, notify: true, lang: 'auto', theme: 'auto', aipSites: [], scicloudSites: [], elsevierTracks: [] };
+export const DEFAULT_SETTINGS = { intervalMin: 60, notify: true, lang: 'auto', theme: 'auto', aipSites: [], scicloudSites: [], elsevierTracks: [], cardLayout: null };
 export const INTERVAL_CHOICES = [30, 60, 120, 240, 720];
 
 const area = () => chrome.storage.local;
@@ -46,6 +48,7 @@ export async function getSettings() {
   if (!Array.isArray(merged.aipSites)) merged.aipSites = [];
   if (!Array.isArray(merged.elsevierTracks)) merged.elsevierTracks = [];
   if (!Array.isArray(merged.scicloudSites)) merged.scicloudSites = [];
+  merged.cardLayout = cleanLayout(merged.cardLayout);
   return merged;
 }
 export const setSettings = (patch) => mutate('settings', {}, (current) => ({ ...current, ...patch }));

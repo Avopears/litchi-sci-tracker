@@ -3,6 +3,7 @@ import { getAllProviderState, getManuscripts, getSettings } from '../core/store.
 import { allProviders, isChecked } from '../providers/index.js';
 import { setLang, t, tx } from '../core/i18n.js';
 import { ago, clock, el, mountTools, onDataChange, send, statusOf, translatePage } from './common.js';
+import { peoplePanel } from './people.js';
 
 const main = document.getElementById('main');
 const footer = document.getElementById('footer');
@@ -42,7 +43,7 @@ function notice(provider, state) {
     'div',
     { class: `notice ${tone}` },
     el('p', {}, el('strong', {}, t('{name}：{label}', { name: provider.name, label })), el('br'), el('span', { class: 'muted' }, tx(state.message || ''))),
-    needsYou && el('button', { onclick: () => openTab(provider.home) }, t('去登录')),
+    needsYou && el('button', { onclick: () => openTab(provider.signIn || provider.home) }, t('去登录')),
   );
 }
 
@@ -101,5 +102,28 @@ mountTools(tools, await getSettings());
 // 在设置页改了主题或语言，开着的弹窗也跟着变
 onDataChange(async () => mountTools(tools, await getSettings()));
 
+// 常用作者信息：在投稿网站上填表时点开弹窗，点一下就复制。记过才显示，开没开着下次还记得
+const peopleBox = document.getElementById('people-box');
+const drawPeople = peoplePanel(document.getElementById('people'));
+async function renderPeople() {
+  const count = await drawPeople();
+  peopleBox.hidden = !count;
+  document.getElementById('people-note').textContent = count ? t('{n} 人 · 点一下复制', { n: count }) : '';
+}
+try {
+  peopleBox.open = localStorage.getItem('litchi-people-open') === '1';
+} catch {
+  // 记不了开合状态不碍事
+}
+peopleBox.addEventListener('toggle', () => {
+  try {
+    localStorage.setItem('litchi-people-open', peopleBox.open ? '1' : '0');
+  } catch {
+    // 同上
+  }
+});
+
 onDataChange(render);
+onDataChange(renderPeople);
 render();
+renderPeople();

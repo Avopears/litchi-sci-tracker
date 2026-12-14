@@ -8,12 +8,16 @@
 </head>
 <body class="popup">
   <header>
-    <img src="../../icons/32.png" alt="">
+    <img class="on-light" src="../../icons/32.png" alt=""><img class="on-dark" src="../../icons/dark/32.png" alt="">
     <h1>Litchi</h1>
     <div class="tools" id="tools"></div>
     <button id="refresh" title="现在就查一次">立即查询</button>
     <button id="settings" title="设置">设置</button>
   </header>
+  <details class="people" id="people-box" hidden>
+    <summary><span>常用作者信息</span><span class="muted" id="people-note"></span></summary>
+    <div id="people"></div>
+  </details>
   <main id="main"></main>
   <footer id="footer"></footer>
   <script type="module" src="popup.js"></script>

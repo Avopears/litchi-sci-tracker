@@ -9,6 +9,13 @@ export async function send(cmd, payload = {}) {
   return reply.data;
 }
 
+/** 把一段文字存成文件（走浏览器的下载）。 */
+export function saveFile(name, text, type) {
+  const link = el('a', { href: URL.createObjectURL(new Blob([text], { type })), download: name });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+}
+
 /** 造一个元素：el('button', {class: 'x', onclick: fn}, '文字', 子元素…) */
 export function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -233,7 +240,7 @@ export function mountTools(box, settings) {
 export function onDataChange(render) {
   let timer = 0;
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area !== 'local' || !(changes.ms || changes.prov || changes.settings || changes.log)) return;
+    if (area !== 'local' || !(changes.ms || changes.prov || changes.settings || changes.log || changes.people || changes.vault)) return;
     clearTimeout(timer);
     timer = setTimeout(render, 80);
   });

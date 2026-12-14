@@ -1,12 +1,14 @@
 import { merge, GONE_AFTER } from '../src/core/merge.js';
+import { arrange, cleanLayout, nudge, place } from '../src/core/layout.js';
 import { looksLikeChallenge } from '../src/core/net.js';
 import { authAfter, authBefore, burned, nextRun } from '../src/core/policy.js';
 import { classify, resolveStage } from '../src/core/stage.js';
 import { DAY, HOUR, MINUTE, parseDate, plain } from '../src/core/util.js';
-import { equal, html, ok, suite, test } from './harness.js';
+import { equal, html, ok, suite, test, throws } from './harness.js';
 import { EN } from '../src/core/i18n-en.js';
 import { resolveLang, setLang, t, tx } from '../src/core/i18n.js';
 import { ago, applyTheme, clock, mountTools, statusOf, translatePage } from '../src/ui/common.js';
+import { cardDrag } from '../src/ui/drag.js';
 
 suite('状态归类', () => {
   const cases = {
@@ -433,5 +435,217 @@ suite('主题', () => {
       if (before[1] == null) localStorage.removeItem('litchi-theme');
       else localStorage.setItem('litchi-theme', before[1]);
     }
+  });
+});
+
+suite('卡片排序', () => {
+  const cards = (...pairs) => pairs.map(([id, weight]) => ({ id, weight }));
+
+  test('没排过：每张卡片放进当前较矮的一列', () => {
+    equal(arrange(cards(['a', 6], ['b', 2], ['c', 2], ['d', 2]), null), [['a'], ['b', 'c', 'd']]);
+    equal(arrange([], null), [[], []]);
+  });
+
+  test('排过：照存下来的来；没显示的跳过，新来的接在较矮的一列后面', () => {
+    const saved = [['c', 'gone', 'a'], ['b']];
+    equal(arrange(cards(['a', 2], ['b', 2], ['c', 2]), saved), [['c', 'a'], ['b']]);
+    equal(arrange(cards(['a', 2], ['b', 2], ['c', 2], ['new', 2]), saved), [['c', 'a'], ['b', 'new']]);
+    equal(arrange(cards(['a', 2], ['new', 2]), saved), [['a'], ['new']], 'b、c 这时没显示');
+  });
+
+  test('存下来的排法不成样子就当没排过；重复的、不是文字的丢掉', () => {
+    equal([cleanLayout(null), cleanLayout('x'), cleanLayout([['a']]), cleanLayout([[], []]), cleanLayout([{}, []])], [null, null, null, null, null]);
+    equal(cleanLayout([['a', 'a', 5, '', 'b'], ['b', 'c', null]]), [['a', 'b'], ['c']]);
+    equal(cleanLayout([Array.from({ length: 300 }, (_, i) => `p${i}`), ['z']]).flat().length, 200);
+  });
+
+  test('挪一张卡片：第一次拖就把眼前的排法整个记下来', () => {
+    const shown = [['a', 'b'], ['c', 'd']];
+    equal(place(null, shown, 'a', 1, 1), [['b'], ['c', 'a', 'd']]);
+    equal(place(null, shown, 'a', 1, 0), [['b'], ['a', 'c', 'd']]);
+    equal(place(null, shown, 'a', 1, 9), [['b'], ['c', 'd', 'a']]);
+    equal(place(null, shown, 'b', 0, 0), [['b', 'a'], ['c', 'd']], '本列里往上挪');
+    equal(place(null, shown, 'a', 0, 1), [['b', 'a'], ['c', 'd']], '本列里往下挪');
+    equal(place(null, [['a'], []], 'a', 1, 0), [[], ['a']], '挪进空的一列');
+  });
+
+  test('挪一张卡片：没显示的平台留在原来记的位置', () => {
+    // 存着 hidden1、hidden2，眼下只显示 a、b、c
+    const saved = [['hidden1', 'a', 'b'], ['hidden2', 'c']];
+    const shown = arrange(cards(['a', 1], ['b', 1], ['c', 1]), saved);
+    equal(shown, [['a', 'b'], ['c']]);
+    equal(place(saved, shown, 'c', 0, 1), [['hidden1', 'a', 'c', 'b'], ['hidden2']]);
+    equal(place(saved, shown, 'a', 1, 1), [['hidden1', 'b'], ['hidden2', 'c', 'a']]);
+    equal(place(saved, shown, 'b', 1, 0), [['hidden1', 'a'], ['hidden2', 'b', 'c']]);
+    // 挪完再排一遍，页面上就是刚才放的样子
+    equal(arrange(cards(['a', 1], ['b', 1], ['c', 1]), place(saved, shown, 'c', 0, 0)), [['c', 'a', 'b'], []]);
+  });
+
+  test('方向键：上下在本列里换，左右换到另一列，到头了不动', () => {
+    const shown = [['a', 'b', 'c'], ['d']];
+    equal([nudge(shown, 'a', 'ArrowUp'), nudge(shown, 'c', 'ArrowDown'), nudge(shown, 'a', 'ArrowLeft'), nudge(shown, 'd', 'ArrowRight'), nudge(shown, 'zz', 'ArrowUp')], [null, null, null, null, null]);
+    equal([nudge(shown, 'b', 'ArrowUp'), nudge(shown, 'b', 'ArrowDown')], [{ side: 0, index: 0 }, { side: 0, index: 2 }]);
+    equal([nudge(shown, 'a', 'ArrowRight'), nudge(shown, 'c', 'ArrowRight'), nudge(shown, 'd', 'ArrowLeft')], [{ side: 1, index: 0 }, { side: 1, index: 1 }, { side: 0, index: 0 }]);
+    // 按一下「下」再按一下「上」，回到原样
+    const down = nudge(shown, 'a', 'ArrowDown');
+    equal(place(null, shown, 'a', down.side, down.index), [['b', 'a', 'c'], ['d']]);
+  });
+
+  // 真的在页面上拖一遍：两列各 200 宽，卡片 50 高（顶上那一条 20 高），钉在窗口左上角好算坐标
+  const stage = () => {
+    const style = document.createElement('style');
+    style.textContent = '.t-drag{position:fixed;left:0;top:0;display:flex;width:400px}.t-drag .col{width:200px}.t-drag .provider{height:50px}.t-drag .head{height:20px}.t-drag .provider.dragging{position:fixed;left:0;top:0}.t-drag.sorting .col:empty{min-height:50px}';
+    const box = document.createElement('div');
+    box.className = 't-drag';
+    box.innerHTML = ['ab', 'c'].map((ids) => `<div class="col">${[...ids].map((id) => `<div class="provider" data-id="${id}"><div class="head"><button class="grip"></button><button class="other">x</button></div></div>`).join('')}</div>`).join('');
+    document.body.append(style, box);
+    const seen = { drops: [], states: [], keys: [] };
+    cardDrag(box, { onDrop: (...args) => seen.drops.push(args), onState: (active) => seen.states.push(active), onNudge: (...args) => seen.keys.push(args) });
+    const point = (type, target, x, y, extra = {}) => target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, pointerId: 7, pointerType: 'mouse', clientX: x, clientY: y, ...extra }));
+    const order = () => [...box.querySelectorAll('.col')].map((col) => [...col.querySelectorAll('.provider')].map((card) => card.dataset.id).join(''));
+    const card = (id) => box.querySelector(`[data-id="${id}"]`);
+    return { box, seen, point, order, card, settle: () => new Promise((r) => setTimeout(r, 260)), done: () => (style.remove(), box.remove()) };
+  };
+
+  test('拖：按住顶上那一条拖到另一列，松手后落在虚线框的位置', async () => {
+    const { box, seen, point, order, card, settle, done } = stage();
+    try {
+      point('pointerdown', card('a').querySelector('.head'), 100, 10);
+      point('pointermove', document, 102, 12);
+      equal([seen.states, !!box.querySelector('.drop-slot')], [[], false], '只挪了一点点，不算拖');
+      point('pointermove', document, 300, 90);
+      equal([seen.states, box.classList.contains('sorting'), card('a').classList.contains('dragging')], [[true], true, true]);
+      ok(box.querySelectorAll('.col')[1].lastElementChild.classList.contains('drop-slot'), '虚线框在第二列的 c 下面');
+      point('pointermove', document, 300, 10);
+      ok(box.querySelectorAll('.col')[1].firstElementChild.classList.contains('drop-slot'), '往上拖过 c 的一半，虚线框到 c 上面');
+      point('pointermove', document, 300, 90);
+      point('pointerup', document, 300, 90);
+      await settle();
+      equal([order(), seen.drops, seen.states], [['b', 'ca'], [['a', 1, 1]], [true, false]]);
+      equal([!!box.querySelector('.drop-slot'), box.classList.contains('sorting'), card('a').classList.contains('dragging'), card('a').style.transform], [false, false, false, '']);
+    } finally {
+      done();
+    }
+  });
+
+  test('拖：本列里上下换；放回原处、按 Esc、按在按钮上都不算', async () => {
+    const { box, seen, point, order, card, settle, done } = stage();
+    try {
+      // b 拖到 a 上面
+      point('pointerdown', card('b').querySelector('.head'), 100, 60);
+      point('pointermove', document, 100, 5);
+      point('pointerup', document, 100, 5);
+      await settle();
+      equal([order(), seen.drops], [['ba', 'c'], [['b', 0, 0]]]);
+      // 拖起来又放回原处
+      point('pointerdown', card('b').querySelector('.head'), 100, 10);
+      point('pointermove', document, 120, 20);
+      point('pointerup', document, 120, 20);
+      await settle();
+      equal([order(), seen.drops.length], [['ba', 'c'], 1]);
+      // 拖到一半按 Esc
+      point('pointerdown', card('b').querySelector('.head'), 100, 10);
+      point('pointermove', document, 300, 90);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      point('pointerup', document, 300, 90);
+      await settle();
+      equal([order(), seen.drops.length, !!box.querySelector('.drop-slot'), seen.states.at(-1)], [['ba', 'c'], 1, false, false]);
+      // 按在别的按钮上：那是点按钮，不是拖
+      const states = seen.states.length;
+      point('pointerdown', card('a').querySelector('.other'), 150, 60);
+      point('pointermove', document, 300, 90);
+      point('pointerup', document, 300, 90);
+      await settle();
+      equal([order(), seen.states.length], [['ba', 'c'], states]);
+      // 把手上按方向键
+      card('a').querySelector('.grip').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+      card('a').querySelector('.other').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+      equal(seen.keys, [['a', 'ArrowRight']]);
+    } finally {
+      done();
+    }
+  });
+
+  test('拖：松手那一下没收到（在窗口外松的）、切到别的窗口，都算取消；换了位置时先报位置再报拖完', async () => {
+    const { box, seen, point, order, card, settle, done } = stage();
+    try {
+      point('pointerdown', card('a').querySelector('.head'), 100, 10);
+      point('pointermove', document, 300, 90);
+      ok(card('a').classList.contains('dragging'));
+      point('pointermove', document, 300, 95, { buttons: 0 });
+      equal([order(), seen.drops, seen.states, !!box.querySelector('.drop-slot'), card('a').classList.contains('dragging')], [['ab', 'c'], [], [true, false], false, false]);
+      point('pointermove', document, 310, 95);
+      equal(seen.states.length, 2, '已经结束了，后面的移动不再理会');
+
+      point('pointerdown', card('a').querySelector('.head'), 100, 10);
+      point('pointermove', document, 300, 90);
+      window.dispatchEvent(new Event('blur'));
+      equal([order(), seen.drops, seen.states.at(-1), box.classList.contains('sorting')], [['ab', 'c'], [], false, false]);
+
+      // 调用者在 onDrop 里记下新排法，接着的 onState(false) 才重画：顺序反了卡片会闪回原处
+      const calls = [];
+      seen.drops.push = (args) => calls.push(`drop ${args.join(' ')}`);
+      seen.states.push = (active) => calls.push(`state ${active}`);
+      point('pointerdown', card('a').querySelector('.head'), 100, 10);
+      point('pointermove', document, 300, 90);
+      point('pointerup', document, 300, 90);
+      await settle();
+      equal([order(), calls], [['b', 'ca'], ['state true', 'drop a 1 1', 'state false']]);
+    } finally {
+      done();
+    }
+  });
+
+  test('拖：把一列拖空了，还能再拖回去', async () => {
+    const { seen, point, order, card, settle, done } = stage();
+    try {
+      point('pointerdown', card('c').querySelector('.head'), 300, 10);
+      point('pointermove', document, 100, 200);
+      point('pointerup', document, 100, 200);
+      await settle();
+      equal([order(), seen.drops.at(-1)], [['abc', ''], ['c', 0, 2]]);
+      point('pointerdown', card('a').querySelector('.head'), 100, 10);
+      point('pointermove', document, 300, 30);
+      point('pointerup', document, 300, 30);
+      await settle();
+      equal([order(), seen.drops.at(-1)], [['bc', 'a'], ['a', 1, 0]]);
+    } finally {
+      done();
+    }
+  });
+});
+
+suite('账号导出和常用作者信息', () => {
+  test('明文清单：一个平台一段，密码一个字不差地写出来', async () => {
+    const { plainList } = await import('../src/ui/accounts.js');
+    const accounts = [
+      { site: 'MDPI', url: 'https://susy.mdpi.com/', username: 'someone@example.org', password: '=0012 pw', savedAt: new Date(2026, 11, 13).getTime() },
+      { site: 'aip:x.peerx-press.org', url: '', username: 'u', password: 'p', savedAt: 0 },
+    ];
+    const lines = plainList(accounts, new Date(2026, 11, 14, 9, 5).getTime()).split('\r\n');
+    equal([lines[0], lines[1], lines.slice(3)], ['Litchi 投稿追踪：保存的账号', '导出时间：2026-12-14 09:05', ['', 'MDPI', '  登录网址: https://susy.mdpi.com/', '  账号: someone@example.org', '  密码: =0012 pw', '  保存日期: 2026-12-13', '', 'aip:x.peerx-press.org', '  账号: u', '  密码: p', '']]);
+  });
+
+  test('作者信息：只留认得的几项，空白理一理，一项都没填的不要', async () => {
+    const { cleanPerson, cleanPeople, MAX_PEOPLE } = await import('../src/core/people.js');
+    equal(cleanPerson({ id: 'p1', name: '  Zhang \n San ', email: 'zs@example.org', affiliation: 5, extra: 'x' }), { id: 'p1', name: 'Zhang San', email: 'zs@example.org', affiliation: '', note: '' });
+    equal([cleanPerson({ name: ' ' }), cleanPerson(null), cleanPerson('x')], [null, null, null]);
+    ok(/^p\w+$/.test(cleanPerson({ id: '<bad id>', name: 'A' }).id), '编号不成样子就换一个');
+    equal(cleanPerson({ name: 'x'.repeat(500) }).name.length, 120);
+    equal(cleanPeople([{ id: 'a', name: 'A' }, { id: 'a', name: 'B' }, 'junk', { id: 'c', email: 'c@example.org' }]).map((p) => p.id), ['a', 'c']);
+    equal([cleanPeople('x'), cleanPeople(Array.from({ length: 80 }, (_, i) => ({ id: `p${i}`, name: `N${i}` }))).length], [[], MAX_PEOPLE]);
+  });
+
+  test('口令加密：文件头和密文绑在一起，改了哪一处都打不开', async () => {
+    const { sealWith, openWith, isSealed } = await import('../src/core/sealed.js');
+    const file = await sealWith('a long passphrase', 'accounts', { hello: '密码' }, { iterations: 100000 });
+    equal([isSealed(file, 'accounts'), isSealed(file, 'other'), isSealed({ app: 'litchi' }, 'accounts'), JSON.stringify(file).includes('密码')], [true, false, false, false]);
+    equal(await openWith('a long passphrase', 'accounts', file), { hello: '密码' });
+    await throws(() => openWith('another passphrase', 'accounts', file));
+    await throws(() => openWith('a long passphrase', 'accounts', { ...file, kdf: { ...file.kdf, iterations: 100001 } }));
+    await throws(() => openWith('a long passphrase', 'accounts', { ...file, kdf: { ...file.kdf, iterations: 5 } }));
+    await throws(() => sealWith('short', 'accounts', {}));
+    const again = await sealWith('a long passphrase', 'accounts', { hello: '密码' }, { iterations: 100000 });
+    ok(again.data !== file.data && again.kdf.salt !== file.kdf.salt, '每次的盐和密文都不一样');
   });
 });
