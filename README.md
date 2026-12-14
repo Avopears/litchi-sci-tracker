@@ -140,7 +140,7 @@ src/
   content/login-fill.js  登录页上的填表脚本（只在扩展自己开的登录标签页里干活）
   ui/                  弹窗和设置页（theme.js 在页面出现前定好深浅色）
 test/                  测试，在浏览器里运行
-tools/cat_icons.py     从图标原稿（一张 SVG，不在仓库里，路径作参数传给它）生成两套图标：浅色界面用的黑猫（icons/）和深色界面用的白猫（icons/dark/）
+tools/cat_icons.py     从图标原稿（icons/logo.svg，设置页左上角用的就是它）生成深色界面用的那一版和两套小图标：浅色界面用的黑猫（icons/）和深色界面用的白猫（icons/dark/）
 tools/make_icons.py    早先那版用代码画的图标，现在不用了
 tools/make_logos.py    把出版社的官方标志整理成 src/ui/logos.js
 ```

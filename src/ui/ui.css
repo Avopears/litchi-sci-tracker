@@ -181,7 +181,8 @@ details.done > summary { cursor: pointer; color: var(--muted); font-size: 12px; 
 body.options { padding: 0 20px 64px; }
 .options .page { max-width: 1240px; margin: 0 auto; }
 .topbar { display: flex; align-items: center; gap: 12px; padding: 14px 0; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
-.topbar img { width: 36px; height: 36px; flex: none; }
+/* 页头的图标用矢量原图，比工具栏上那个小图标大，看得清猫和荔枝。上下各借 8px，页头不跟着变高 */
+.topbar img { width: 52px; height: 52px; flex: none; margin: -8px 0; }
 .topbar h1 { font-size: 19px; line-height: 1.3; white-space: nowrap; }
 .topbar #last-check { font-size: 12px; white-space: nowrap; }
 /* 页头的标签：稿件、账号和作者、设置。当前那一页字变深，底下一道线压在页头的分隔线上 */
@@ -267,7 +268,7 @@ html.dragging-card, html.dragging-card * { cursor: grabbing !important; user-sel
 .card :is(form, div, button, input)[hidden] { display: none; }
 /* 常用作者信息：一人一行，每一项是一个点了就复制的小格 */
 .people-list { margin-top: 6px; }
-.people-list .note { font-size: 12px; color: var(--muted); padding: 6px 0; }
+.people-list > .note { font-size: 12px; color: var(--muted); padding: 6px 0; } /* 「还没有记」那句话；写 > 是免得碰到备注那一格（它的类名也叫 note） */
 .person { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
 .person:first-child { border-top: 0; }
 /* 一人一行：姓名、邮箱完整显示，单位和备注放不下就省略（鼠标停上去看全的，复制的也是全的）。
@@ -294,21 +295,25 @@ html.dragging-card, html.dragging-card * { cursor: grabbing !important; user-sel
 .people-form input:nth-of-type(3) { flex: 4 1 320px; }
 .people-form input:nth-of-type(4) { flex: 2 1 220px; }
 .people-status { min-height: 18px; font-size: 12px; color: var(--ok); }
-/* 「账号和作者」这一页是拿来读和抄的，字比别处大一号（别处 13px，这里 15px），行距、留白跟着放宽 */
-#view-info h2 { font-size: 14px; }
-#view-info .grid { gap: 16px; }
-#view-info .card { font-size: 15px; padding: 20px 22px; }
-#view-info .card > h3 { font-size: 17px; margin-bottom: 4px; }
-#view-info :is(.hint, .people-list .note, .people-status) { font-size: 13.5px; line-height: 1.6; }
+/* 「账号和作者」「设置」这两页是拿来读、填、抄的，留白比稿件那页宽（字号见文件末尾「设置页的字号」） */
+:is(#view-info, #view-settings) .grid { gap: 16px; }
+:is(#view-info, #view-settings) .card { padding: 20px 22px; }
+:is(#view-info, #view-settings) .card > h3 { margin-bottom: 4px; }
+:is(#view-info, #view-settings) :is(.hint, .people-list > .note, .people-status) { line-height: 1.6; }
+:is(#view-info, #view-settings) .card .row { margin-top: 12px; }
+#view-settings .help { margin-top: 16px; }
+#view-settings .help p { margin-top: 12px; line-height: 1.65; }
+#view-settings .cmd { grid-template-columns: 190px minmax(0, 1fr) auto; margin-top: 10px; }
+#view-settings .cmd > code { padding: 7px 10px; }
+#view-settings .log { max-height: 360px; }
+#view-settings .log .line { grid-template-columns: 50px 116px minmax(0, 1fr); }
+@media (max-width: 860px) { #view-settings .cmd { grid-template-columns: 1fr auto; } }
 #view-info .people-list { margin-top: 10px; }
 #view-info .person { gap: 12px; padding: 9px 0; }
 #view-info .person .cells { gap: 8px; }
 #view-info .person .copy { padding: 5px 12px; border-radius: 8px; }
 #view-info .person .copy:is(.name, .email) { max-width: 360px; }
-#view-info .person .acts { gap: 14px; font-size: 13.5px; }
-#view-info .card button:not(.link, .copy) { padding: 6px 14px; }
-#view-info .card input { padding: 7px 10px; }
-#view-info .card .row { margin-top: 12px; }
+#view-info .person .acts { gap: 14px; }
 #view-info .people-form { gap: 10px; margin-top: 12px; padding-top: 14px; }
 /* 弹窗里的那一份：在稿件上面收成一行，点开才占地方（填表时点开就在眼前，不用往下滚） */
 .popup details.people { padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--card); }
@@ -462,3 +467,43 @@ html.dragging-card, html.dragging-card * { cursor: grabbing !important; user-sel
   opacity: 0; transition: opacity 0.2s; pointer-events: none; max-width: 80vw;
 }
 #toast.show { opacity: 0.95; }
+
+/* ---------- 设置页的字号 ----------
+   上面各处写的 11–15px 是给弹窗用的（弹窗窄）。设置页是整页，统一大一号，只有四档：
+     标题 17px · 正文 15px · 次要的（说明、状态、时间）13.5px · 角标 12.5px
+   三页（稿件、账号和作者、设置）和页头都按这四档走；要改设置页的字号只改这一段。 */
+body.options { font-size: 15px; }
+/* 页头 */
+.options .topbar h1 { font-size: 20px; }
+.options .tabs a { font-size: 16px; padding-left: 14px; padding-right: 14px; }
+.options .topbar #last-check { font-size: 13.5px; }
+/* 页头右边三个按钮（主题、语言、全部查一遍）一样高 */
+.options .topbar button.primary { height: 38px; padding: 0 18px; }
+.options .topbar .pick > summary { width: 38px; height: 38px; border-radius: 8px; }
+.options .topbar button.primary { border-radius: 8px; }
+.options .pick .icon { width: 18px; height: 18px; }
+.options .pick .menu { min-width: 164px; }
+.options .pick .menu-title { font-size: 12.5px; }
+.options .pick .menu button { font-size: 14.5px; padding: 7px 9px; }
+/* 按钮、输入框：字跟正文，内边距放宽一点。用 :where 是为了不压过别处专门写的内边距 */
+.options :where(button:not(.link, .copy, .grip)) { padding: 6px 14px; }
+.options :is(input[type=text], input[type=password], select) { padding: 7px 10px; }
+/* 标题 */
+.options h2 { font-size: 14px; }
+.options :is(.card > h3, .help > summary h3) { font-size: 17px; }
+.options .provider h3 { font-size: 16px; }
+.options .provider h3 .site { font-size: 17px; }
+.options .ms-row .title { font-size: 16.5px; }
+.options .stat b { font-size: 20px; }
+/* 正文一档里略小的：稿件状态、没有稿件的平台那一排 */
+.options :is(.ms-row .status, .quiet-chip, .quiet-chip .mark, #providers > .note) { font-size: 14.5px; }
+.options :is(.row label, .switch) { font-size: 14px; }
+/* 次要的 */
+.options :is(.hint, .footnote, .filter-bar, h2 .link, .quiet-label, .quiet-chip .muted,
+  .provider h3 .muted, .provider .state, .provider .message, .provider .note, .provider .foot,
+  .ms-count, .ms-done > summary, .ms-row .facts, .ms-row .when,
+  .people-list > .note, .people-status, .person .acts, .help > summary, .cmd > span) { font-size: 13.5px; }
+.options :is(.help code, .log) { font-size: 13px; }
+/* 角标 */
+.options .chip { font-size: 12.5px; line-height: 22px; padding: 0 9px; }
+.options :is(.stat span, .quiet-chip .mark-springer) { font-size: 12.5px; }

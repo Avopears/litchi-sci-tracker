@@ -1,5 +1,7 @@
-"""Build the extension icons from the cat-on-a-lychee drawing: a black cat for light toolbars
-(icons/*.png) and a white cat for dark toolbars (icons/dark/*.png).
+"""Build the extension icons from the cat-on-a-lychee drawing (icons/logo.svg): a black cat for
+light toolbars (icons/*.png) and a white cat for dark toolbars (icons/dark/*.png). The dark
+drawing itself is kept too (icons/dark/logo.svg): the settings page shows the drawings as they
+are, where they are large enough to see the detail.
 
 The drawing is an SVG made of flat-coloured groups. The dark-toolbar variant is the same drawing
 with the cat's body turned cream and the details that sit on the cat (eyes, whiskers, the small
@@ -21,7 +23,8 @@ import tempfile
 import zlib
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-SOURCE = os.path.join(ROOT, 'icons', 'v1', 'logo2_cat-TRACKER_lychee-SCI_128x128.svg')
+SOURCE = os.path.join(ROOT, 'icons', 'logo.svg')
+DARK_DRAWING = os.path.join(ROOT, 'icons', 'dark', 'logo.svg')
 SIZES = (16, 32, 48, 128)
 DRAWN = 768  # the browser draws at this size, then it is averaged down
 CAT_GROUP, DETAIL_GROUP, STEM_GROUP = 'cat-base', 'lettering-and-details', 'stem-base'
@@ -230,6 +233,10 @@ def main():
     svg = open(source, encoding='utf-8').read()
     dark, recoloured, details = dark_variant(svg)
     print(f'dark variant: {recoloured} of {details} details sit on the cat and turn black')
+    os.makedirs(os.path.dirname(DARK_DRAWING), exist_ok=True)
+    with open(DARK_DRAWING, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(dark)
+    print(f'dark drawing → {os.path.relpath(DARK_DRAWING, ROOT)}')
     with tempfile.TemporaryDirectory(prefix='litchi-icons-') as folder:
         for name, text, target in (('light', svg, os.path.join(ROOT, 'icons')), ('dark', dark, os.path.join(ROOT, 'icons', 'dark'))):
             rows = draw(browser, text, folder, name)
