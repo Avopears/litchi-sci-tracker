@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>Litchi 投稿追踪</title>
+  <script src="theme.js"></script>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body class="options">
+  <div class="page">
+    <header class="topbar">
+      <img src="../../icons/48.png" alt="">
+      <div class="name">
+        <h1>Litchi 投稿追踪</h1>
+        <p class="muted">定时用你浏览器里已有的登录查询投稿状态。所有数据只存在这台电脑上，不经过任何第三方服务器。</p>
+      </div>
+      <div class="stats" id="stats"></div>
+      <div class="tools" id="tools"></div>
+      <button class="primary" id="check-all" title="把启用的平台都查一遍">全部查一遍</button>
+    </header>
+
+    <h2>平台和稿件</h2>
+    <div class="filter-bar" id="filter-bar" hidden></div>
+    <div class="columns" id="providers"></div>
+    <div class="quiet" id="quiet" hidden></div>
+
+    <h2>设置</h2>
+    <div class="grid three">
+      <div class="card">
+        <h3>查询频率</h3>
+        <div class="row">
+          <label for="interval">每隔</label>
+          <select id="interval">
+            <option value="30">30 分钟</option>
+            <option value="60">1 小时</option>
+            <option value="120">2 小时</option>
+            <option value="240">4 小时</option>
+            <option value="720">12 小时</option>
+          </select>
+          <label>查一次</label>
+          <span class="spacer"></span>
+          <label class="switch"><input type="checkbox" id="notify"> 变化时弹通知</label>
+        </div>
+        <p class="hint">浏览器开着才会查。网络出错会在十分钟左右后自动重试，不用等到下一次。</p>
+      </div>
+
+      <div class="card">
+        <h3>添加期刊网站</h3>
+        <form class="row" id="add-site">
+          <input type="text" id="site-input" placeholder="jap.peerx-press.org 或 www.scicloudcenter.com/LPE" autocomplete="off" spellcheck="false">
+          <button class="primary">添加</button>
+        </form>
+        <p class="hint">AIP（Peer X-Press）和 SciCloud 上每本期刊有自己的投稿网站，各自登录。把你投稿时用的网址贴进来。</p>
+      </div>
+
+      <div class="card">
+        <h3>备份</h3>
+        <div class="row">
+          <button id="export">导出备份</button>
+          <button id="import">从备份恢复</button>
+          <input type="file" id="import-file" accept="application/json,.json" hidden>
+          <span class="spacer"></span>
+          <button id="wipe">清空所有数据</button>
+        </div>
+        <p class="hint">备份里有设置、稿件记录和 Elsevier 追踪链接，没有账号密码。恢复后账号要重新填。</p>
+      </div>
+    </div>
+
+    <details class="card help" id="net-help">
+      <summary><h3>某个平台一直连不上？</h3><span class="muted">浏览器里打开那个网站也一直转圈时看这里</span></summary>
+      <p>有的网络（常见于校园网、公司网的出国线路）会把大的数据包悄悄丢掉。浏览器建立加密连接时发的第一个包正好很大，所以个别国外网站一直转圈打不开，而换个网络或走代理又正常。扩展用的是浏览器的网络，会跟着一起连不上。</p>
+      <p>办法是把网卡的 MTU 调小，让电脑不再发线路过不去的包。<b>扩展没有权限改系统设置</b>，要你在管理员终端里运行命令：右键点「开始」→「终端(管理员)」，把命令贴进去回车。改完立即生效，不用重启。</p>
+      <div class="cmd"><span>看现在的值（默认是 1500）</span><code>netsh interface ipv4 show subinterfaces</code><button data-copy>复制</button></div>
+      <div class="cmd"><span>改成 1400</span><code>Get-NetAdapter -Physical | Where-Object Status -eq Up | ForEach-Object { netsh interface ipv4 set subinterface &quot;$($_.Name)&quot; mtu=1400 store=persistent }</code><button data-copy>复制</button></div>
+      <div class="cmd"><span>改回 1500</span><code>Get-NetAdapter -Physical | Where-Object Status -eq Up | ForEach-Object { netsh interface ipv4 set subinterface &quot;$($_.Name)&quot; mtu=1500 store=persistent }</code><button data-copy>复制</button></div>
+      <p class="hint">想先确认是不是这个原因、该改成多少：项目的 <code>tools/mtu.ps1</code> 会实际探测线路能过多大的包，给出建议值；<code>.\mtu.ps1 set</code> 修改，<code>.\mtu.ps1 restore</code> 恢复原值。只适用于 Windows。</p>
+    </details>
+
+    <details class="card help" id="log-box">
+      <summary><h3>运行记录</h3><span class="muted" id="log-note"></span></summary>
+      <div class="log" id="log"></div>
+    </details>
+  </div>
+  <div id="toast"></div>
+  <script type="module" src="options.js"></script>
+</body>
+</html>

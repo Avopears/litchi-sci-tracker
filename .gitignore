@@ -1,0 +1,8 @@
+.claude/
+*.pem
+*.crx
+*.zip
+__pycache__/
+.DS_Store
+Thumbs.db
+dist/

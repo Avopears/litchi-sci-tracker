@@ -1,0 +1,8 @@
+{
+  "name": {
+    "message": "Litchi Submission Tracker"
+  },
+  "description": {
+    "message": "Tracks your manuscript status at Wiley, MDPI, Optica, Elsevier, IEEE and more, and notifies you of changes. Data stays local."
+  }
+}

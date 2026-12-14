@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>Litchi 测试</title>
+  <style>
+    body { font: 13px/1.6 system-ui, "Microsoft YaHei", sans-serif; margin: 24px; }
+    h1 { font-size: 18px; }
+    h2 { font-size: 14px; margin: 16px 0 4px; }
+    .pass { color: #2e7d32; }
+    .fail { color: #c62828; font-weight: 600; }
+    pre { margin: 0 0 0 20px; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1 id="summary">正在运行…</h1>
+  <div id="out"></div>
+  <script type="module">
+    import { runAll } from './harness.js';
+    const summary = document.getElementById('summary');
+    const out = document.getElementById('out');
+    try {
+      await import('./core.test.js');
+      await import('./providers.test.js');
+      await import('./extension.test.js');
+      const results = await runAll();
+      const failed = results.filter((r) => !r.pass);
+      summary.textContent = `${results.length} 个测试，${failed.length} 个失败`;
+      summary.className = failed.length ? 'fail' : 'pass';
+      let suite = '';
+      for (const r of results) {
+        if (r.suite !== suite) out.append(Object.assign(document.createElement('h2'), { textContent: (suite = r.suite) }));
+        out.append(Object.assign(document.createElement('div'), { className: r.pass ? 'pass' : 'fail', textContent: `${r.pass ? '✓' : '✗'} ${r.name}` }));
+        if (!r.pass) out.append(Object.assign(document.createElement('pre'), { textContent: r.error }));
+      }
+      window.testResults = { total: results.length, failed };
+    } catch (e) {
+      summary.textContent = `测试没能运行：${e.message}`;
+      summary.className = 'fail';
+      window.testResults = { total: 0, failed: [{ name: 'load', error: String(e.stack || e) }] };
+    }
+  </script>
+</body>
+</html>

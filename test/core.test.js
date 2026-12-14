@@ -1,0 +1,437 @@
+import { merge, GONE_AFTER } from '../src/core/merge.js';
+import { looksLikeChallenge } from '../src/core/net.js';
+import { authAfter, authBefore, burned, nextRun } from '../src/core/policy.js';
+import { classify, resolveStage } from '../src/core/stage.js';
+import { DAY, HOUR, MINUTE, parseDate, plain } from '../src/core/util.js';
+import { equal, html, ok, suite, test } from './harness.js';
+import { EN } from '../src/core/i18n-en.js';
+import { resolveLang, setLang, t, tx } from '../src/core/i18n.js';
+import { ago, applyTheme, clock, mountTools, statusOf, translatePage } from '../src/ui/common.js';
+
+suite('状态归类', () => {
+  const cases = {
+    // MDPI
+    'Pending review': 'review',
+    'Under review': 'review',
+    'Pending major revisions': 'revision',
+    'Pending minor revisions': 'revision',
+    'Revised version received': 'editor',
+    'Pending editor decision': 'decision',
+    'Pending author proof': 'production',
+    'Pending English editing': 'production',
+    'Website online': 'published',
+    'Reject and encourage resubmission': 'rejected',
+    'Pre-check': 'editor',
+    // Wiley
+    'Awaiting Reviewer Scores': 'review',
+    'Awaiting AE Recommendation': 'decision',
+    'Awaiting EIC Decision': 'decision',
+    'With Editor': 'editor',
+    'Revision Requested': 'revision',
+    'In Production': 'production',
+    'Submitted': 'submitted',
+    'Accepted': 'accepted',
+    'Published': 'published',
+    // AIP
+    'Contacting Potential Reviewers': 'review',
+    'Waiting for Reviewer Assignment': 'review',
+    'Waiting for Revision': 'revision',
+    'Initial QC Started': 'editor',
+    'Manuscript Under Consideration': 'editor',
+    'Ready for Decision': 'decision',
+    'Review Complete': 'decision',
+    // 容易判反的
+    'Reviewer agreed to review': 'review',
+    'Reviewer declined': 'review',
+    'Not accepted': 'rejected',
+    'Reject & Resubmit': 'revision',
+    'Withdrawn by author': 'withdrawn',
+    'Rejected': 'rejected',
+    'Something nobody has seen': 'unknown',
+    '': 'unknown',
+  };
+  for (const [text, stage] of Object.entries(cases)) test(`${text || '（空）'} → ${stage}`, () => equal(classify(text), stage));
+
+  test('适配器明确给的阶段优先于文字', () => equal(resolveStage({ statusText: 'Under review', stage: 'published' }), 'published'));
+  test('文字认不出时才用提示', () => {
+    equal(resolveStage({ statusText: 'Processing', stageHint: 'production' }), 'production');
+    equal(resolveStage({ statusText: 'Withdrawn', stageHint: 'rejected' }), 'withdrawn');
+  });
+});
+
+suite('日期和文字', () => {
+  const ymd = (t) => {
+    const d = new Date(t);
+    return [d.getFullYear(), d.getMonth() + 1, d.getDate()];
+  };
+  test('2026-03-05', () => equal(ymd(parseDate('2026-03-05')), [2026, 3, 5]));
+  test('05-Mar-2026', () => equal(ymd(parseDate('05-Mar-2026')), [2026, 3, 5]));
+  test('5 March 2026', () => equal(ymd(parseDate('5 March 2026')), [2026, 3, 5]));
+  test('March 5, 2026', () => equal(ymd(parseDate('March 5, 2026')), [2026, 3, 5]));
+  test('ISO 时间', () => equal(parseDate('2026-03-05T10:00:00Z'), Date.UTC(2026, 2, 5, 10)));
+  test('秒级时间戳换成毫秒', () => equal(parseDate(1700000000), 1700000000000));
+  test('认不出的返回 null', () => {
+    equal(parseDate('soon'), null);
+    equal(parseDate(''), null);
+    equal(parseDate('2026-02-31'), null);
+  });
+  test('去掉标签和转义符', () => equal(plain('  A <i>new</i>   model &amp; test &#946; '), 'A new model & test β'));
+});
+
+suite('重试时间', () => {
+  const base = { now: 1000, intervalMs: HOUR, random: () => 0.5 };
+  test('成功：过一个间隔', () => equal(nextRun('ok', base), 1000 + HOUR));
+  test('网络问题：十分钟后，逐次加倍，不超过间隔', () => {
+    equal(nextRun('network', { ...base, fails: 1 }), 1000 + 10 * MINUTE);
+    equal(nextRun('network', { ...base, fails: 2 }), 1000 + 20 * MINUTE);
+    equal(nextRun('network', { ...base, fails: 9 }), 1000 + HOUR);
+  });
+  test('被拦截：半小时起', () => equal(nextRun('blocked', { ...base, fails: 1 }), 1000 + 30 * MINUTE));
+  test('登录失效、有账号：两小时后再自动登录', () => equal(nextRun('signed-out', { ...base, hasCredential: true }), 1000 + 2 * HOUR));
+  test('登录失效、没账号：半天后再看', () => equal(nextRun('signed-out', base), 1000 + 12 * HOUR));
+
+  test('登录记录：连续两轮登录不上就停用这个账号', () => {
+    let auth = authBefore(undefined, { savedAt: 5 });
+    equal(burned(auth), false);
+    auth = authAfter(auth, { used: true, rejected: false }, 'signed-out');
+    equal(burned(auth), false);
+    auth = authAfter(auth, { used: true, rejected: false }, 'signed-out');
+    equal(burned(auth), true);
+  });
+  test('登录记录：网站明说密码不对，一次就停', () => equal(burned(authAfter({ savedAt: 5, fails: 0 }, { used: true, rejected: true }, 'rejected')), true));
+  test('登录记录：登录成功清零；没用到密码不变；网络问题不算', () => {
+    equal(authAfter({ savedAt: 5, fails: 1 }, { used: true, rejected: false }, 'ok').fails, 0);
+    equal(authAfter({ savedAt: 5, fails: 1 }, { used: false, rejected: false }, 'signed-out').fails, 1);
+    equal(authAfter({ savedAt: 5, fails: 1 }, { used: true, rejected: false }, 'network').fails, 1);
+  });
+  test('登录记录：重新保存账号后从零算', () => equal(authBefore({ savedAt: 5, fails: 2 }, { savedAt: 9 }), { savedAt: 9, fails: 0 }));
+});
+
+suite('合并结果', () => {
+  const now = 1_800_000_000_000;
+  const found = (over = {}) => ({ id: 'x:1', journal: 'J', ref: 'R-1', title: 'T', statusText: 'Under review', submittedAt: now - DAY, ...over });
+
+  test('第一次查：只入库，不提醒', () => {
+    const { next, changes } = merge({}, 'x', [found()], { now, first: true });
+    equal(changes.length, 0);
+    equal([next['x:1'].stage, next['x:1'].active, next['x:1'].provider, !!next['x:1'].unread], ['review', true, 'x', false]);
+  });
+  test('之后出现的新稿件会提醒', () => {
+    const { changes, next } = merge({}, 'x', [found()], { now });
+    equal(changes.map((c) => c.kind), ['new']);
+    equal(next['x:1'].unread, true);
+  });
+  test('很久以前投的、已结束的，补录时不提醒', () => {
+    equal(merge({}, 'x', [found({ submittedAt: now - 200 * DAY })], { now }).changes.length, 0);
+    equal(merge({}, 'x', [found({ statusText: 'Published' })], { now }).changes.length, 0);
+  });
+  test('状态变化：记进历史并提醒', () => {
+    const first = merge({}, 'x', [found()], { now, first: true }).next;
+    const { next, changes } = merge(first, 'x', [found({ statusText: 'Pending major revisions' })], { now: now + HOUR });
+    equal(changes.map((c) => [c.kind, c.from]), [['status', 'Under review']]);
+    equal([next['x:1'].stage, next['x:1'].history.length, next['x:1'].changedAt, next['x:1'].unread], ['revision', 2, now + HOUR, true]);
+  });
+  test('状态没变（只是大小写、空格不同）不提醒', () => {
+    const first = merge({}, 'x', [found()], { now, first: true }).next;
+    equal(merge(first, 'x', [found({ statusText: ' under  Review ' })], { now: now + HOUR }).changes.length, 0);
+  });
+  test('适配器说已结束，就不算进行中', () => {
+    const { next } = merge({}, 'x', [found({ statusText: 'Something odd', active: false })], { now, first: true });
+    equal([next['x:1'].stage, next['x:1'].active], ['unknown', false]);
+  });
+  test('空值不盖掉已有的信息', () => {
+    const first = merge({}, 'x', [found()], { now, first: true }).next;
+    const { next } = merge(first, 'x', [found({ title: '', journal: undefined })], { now: now + HOUR });
+    equal([next['x:1'].title, next['x:1'].journal], ['T', 'J']);
+  });
+  test(`连续 ${GONE_AFTER} 次查全了都没出现，才算消失`, () => {
+    let all = merge({}, 'x', [found()], { now, first: true }).next;
+    for (let i = 1; i < GONE_AFTER; i++) {
+      const out = merge(all, 'x', [], { now: now + i });
+      equal(out.changes.length, 0);
+      all = out.next;
+      equal([all['x:1'].missed, !!all['x:1'].gone], [i, false]);
+    }
+    const out = merge(all, 'x', [], { now: now + 99 });
+    equal(out.changes.map((c) => c.kind), ['gone']);
+    equal([out.next['x:1'].gone, out.next['x:1'].active], [true, false]);
+  });
+  test('没查全的那次不计入', () => {
+    const all = merge({}, 'x', [found()], { now, first: true }).next;
+    equal(merge(all, 'x', [], { now, complete: false }).next['x:1'].missed, undefined);
+  });
+  test('又出现了：重新算', () => {
+    let all = merge({}, 'x', [found()], { now, first: true }).next;
+    all = merge(all, 'x', [], { now }).next;
+    all = merge(all, 'x', [found()], { now }).next;
+    equal([all['x:1'].missed, all['x:1'].gone], [0, false]);
+  });
+  test('别的平台的记录不受影响', () => {
+    const all = merge({}, 'y', [found({ id: 'y:1' })], { now, first: true }).next;
+    const { next } = merge(all, 'x', [], { now });
+    equal(next['y:1'].missed, undefined);
+  });
+});
+
+suite('拦截页识别', () => {
+  test('Cloudflare 验证页', () => ok(looksLikeChallenge(403, '<title>Just a moment...</title>')));
+  test('接口自己的 403 JSON 不算', () => equal(looksLikeChallenge(403, '{"success":false,"message":"Access Denied."}'), false));
+  test('普通的 403 页面不算', () => equal(looksLikeChallenge(403, '<h1>Forbidden</h1>'), false));
+  test('200 的页面不算', () => equal(looksLikeChallenge(200, 'Just a moment'), false));
+});
+
+// ---------- 语言 ----------
+
+const CJK = /[\u4e00-\u9fff]/;
+/** 同步读一个项目文件（测试里的 fetch 可能被换成假的，XHR 不受影响）。 */
+function readFile(path) {
+  const xhr = new XMLHttpRequest();
+  xhr.open('GET', `${path}${path.includes('?') ? '&' : '?'}t=${Date.now()}`, false);
+  xhr.send();
+  return xhr.status === 200 ? xhr.responseText : '';
+}
+/** src 下面所有 .js 文件（靠测试服务器的目录页列出来）。 */
+function sourceFiles(dir = '../src/') {
+  const links = [...readFile(dir).matchAll(/href="([^"?#]+)"/g)].map((m) => m[1]).filter((href) => !href.startsWith('.') && !href.startsWith('/'));
+  return links.flatMap((href) => (href.endsWith('/') ? sourceFiles(dir + href) : href.endsWith('.js') ? [dir + href] : []));
+}
+/** 一段 JS 里所有的字符串：注释和正则不算，模板字符串里的 ${…} 记成 {}。 */
+function stringsIn(code) {
+  const out = [];
+  let i = 0;
+  let last = '';
+  let word = '';
+  const unescape = (s) => s.replace(/\\(n|[\s\S])/g, (_, c) => (c === 'n' ? '\n' : c));
+  const quoted = (quote) => {
+    let s = '';
+    for (i++; i < code.length && code[i] !== quote; i++) s += code[i] === '\\' ? code[i] + code[++i] : code[i];
+    i++;
+    return unescape(s);
+  };
+  const template = () => {
+    let s = '';
+    i++;
+    while (i < code.length && code[i] !== '`') {
+      if (code[i] === '\\') s += code[i++] + code[i++];
+      else if (code[i] === '$' && code[i + 1] === '{') {
+        i += 2;
+        block();
+        s += '{}';
+      } else s += code[i++];
+    }
+    i++;
+    return unescape(s);
+  };
+  const regex = () => {
+    let inClass = false;
+    for (i++; i < code.length; i++) {
+      if (code[i] === '\\') i++;
+      else if (code[i] === '[') inClass = true;
+      else if (code[i] === ']') inClass = false;
+      else if (code[i] === '/' && !inClass) break;
+      else if (code[i] === '\n') break;
+    }
+    i++;
+  };
+  /** 读到配对的 } 为止（最外层读到文件结束）。 */
+  function block() {
+    let depth = 0;
+    while (i < code.length) {
+      const c = code[i];
+      if (c === '/' && code[i + 1] === '/') i = code.indexOf('\n', i) < 0 ? code.length : code.indexOf('\n', i);
+      else if (c === '/' && code[i + 1] === '*') i = code.indexOf('*/', i) + 2;
+      else if (c === "'" || c === '"') (out.push(quoted(c)), (last = 'x'), (word = ''));
+      else if (c === '`') (out.push(template()), (last = 'x'), (word = ''));
+      else if (c === '/' && (!last || '(,=:[!&|?{};+-*<>~^%'.includes(last) || /^(return|typeof|case|in|of|do|else|void|delete)$/.test(word))) (regex(), (last = 'x'), (word = ''));
+      else if (c === '{') (depth++, i++, (last = c), (word = ''));
+      else if (c === '}') {
+        i++;
+        if (!depth--) return;
+        last = c;
+        word = '';
+      } else {
+        if (/[\w$]/.test(c)) word = /[\w$]/.test(code[i - 1] || '') ? word + c : c;
+        else if (!/\s/.test(c)) word = '';
+        if (!/\s/.test(c)) last = /[\w$]/.test(c) ? 'x' : c;
+        i++;
+      }
+    }
+  }
+  block();
+  return out;
+}
+const canon = (s) => s.replace(/\{\w*(:\w+)?\}/g, '{}');
+
+suite('语言', () => {
+  const during = (language, fn) => {
+    setLang(language);
+    try {
+      return fn();
+    } finally {
+      setLang('zh');
+    }
+  };
+
+  test('跟随系统：浏览器是中文用中文，别的用英文；手动选了就按选的', () => {
+    equal([resolveLang('auto', 'zh-CN'), resolveLang('auto', 'zh'), resolveLang('auto', 'en-US'), resolveLang('auto', 'de'), resolveLang(undefined, 'zh-TW')], ['zh', 'zh', 'en', 'en', 'zh']);
+    equal([resolveLang('en', 'zh-CN'), resolveLang('zh', 'en-US'), resolveLang('fr', 'en-US')], ['en', 'zh', 'en']);
+  });
+
+  test('界面文字：中文原样；英文查对照表，变量填进去，复数加 s；表里没有的显示原文', () => {
+    equal([t('现在查'), t('已结束 {n} 篇', { n: 3 }), t('没有的句子')], ['现在查', '已结束 3 篇', '没有的句子']);
+    equal(during('en', () => [t('现在查'), t('已结束 {n} 篇', { n: 3 }), t('{n} 篇', { n: 1 }), t('{n} 篇', { n: 2 }), t('没有的句子'), t('查一次')]), ['Check now', '3 finished', '1 manuscript', '2 manuscripts', '没有的句子', '']);
+  });
+
+  test('存下来的中文提示：显示时才翻译，带变量的、套着另一句的都认；不是中文的和标题不动', () => {
+    const samples = ['连不上 susy.mdpi.com', 'MDPI 的共同作者页没读到：连不上 susy.mdpi.com', 'MDPI 的 Dashboard 没读到（HTTP 502）', 'Under Review（审稿人已接受 2，已审回 0）', '审稿阶段可能已结束（追踪页已查不到）', '3 篇（接口返回 4 条）；状态：Under review、Accept', '稿件超过 100 篇，只读了最近的 100 篇', '用保存的账号登录 MDPI，2 次都没成功。为了不让账号被锁，不会再自动登录。 请在设置里核对后重新保存账号，或者自己去网站登录一次。', 'Under Review', '一个没见过的句子'];
+    equal(samples.map((s) => tx(s)), samples, '中文模式下原样');
+    equal(
+      during('en', () => samples.map((s) => tx(s))),
+      [
+        'Cannot reach susy.mdpi.com',
+        'MDPI: could not read the co-authored page: Cannot reach susy.mdpi.com',
+        'MDPI: could not read the Dashboard (HTTP 502)',
+        'Under Review (reviewers accepted: 2, reviews in: 0)',
+        'Review has probably ended (no longer on the tracking page)',
+        '3 manuscripts (4 returned by the service); statuses: Under review, Accept',
+        'More than 100 manuscripts; only the latest 100 were read',
+        'Signing in to MDPI with the saved account failed 2 times. To keep the account from being locked, it will not be tried again automatically. Check the account in settings and save it again, or sign in on the site yourself.',
+        'Under Review',
+        '一个没见过的句子',
+      ],
+    );
+  });
+
+  test('对照表：英文里用到的变量，中文那边都有', () => {
+    const bad = Object.entries(EN).filter(([zh, en]) => [...en.matchAll(/\{(?:s:)?(\w+)\}/g)].some((m) => !zh.includes(`{${m[1]}}`)));
+    equal(bad.map(([zh]) => zh), []);
+  });
+
+  test('源码里的每一句中文都有英文（新加了文字忘了翻译，这里会报出来）', () => {
+    const files = sourceFiles().filter((file) => !file.endsWith('i18n-en.js'));
+    ok(files.length > 25, `只找到 ${files.length} 个源文件`);
+    const keys = new Set(Object.keys(EN).map(canon));
+    const covered = (text) => keys.has(text) || keys.has(`{}${text}`) || keys.has(`${text}{}`);
+    const missing = [];
+    let seen = 0;
+    for (const file of files) {
+      for (const text of stringsIn(readFile(file))) {
+        if (!CJK.test(text)) continue;
+        seen++;
+        if (!covered(canon(text))) missing.push(`${file.replace('../src/', '')}: ${text}`);
+      }
+    }
+    equal(missing, []);
+    ok(seen > 200, `只扫到 ${seen} 句中文，扫描多半坏了`);
+    // 扫描器自己也要对：注释、正则里的不算，模板里的变量记成 {}，套在变量里的字符串也要找出来
+    equal(stringsIn("const a = '甲'; // '注释'\nconst b = /['\"]乙/.test(x) ? `丙 ${n} 丁 ${list.join('、') || '戊'}` : \"己\"; /* '庚' */"), ['甲', '、', '戊', '丙 {} 丁 {}', '己']);
+  });
+
+  test('网页里写死的文字：英文模式下一个中文都不剩，中文模式下不动', () => {
+    for (const page of ['options.html', 'popup.html']) {
+      const source = readFile(`../src/ui/${page}`);
+      const zh = html(source);
+      translatePage(zh);
+      equal(zh.body.innerHTML, html(source).body.innerHTML, `${page} 中文模式`);
+      const en = html(source);
+      during('en', () => translatePage(en));
+      const left = [...en.body.querySelectorAll('*')].flatMap((node) => [...[...node.childNodes].filter((c) => c.nodeType === 3).map((c) => c.nodeValue.trim()), node.getAttribute('title'), node.getAttribute('placeholder'), node.getAttribute('aria-label')]).filter((text) => text && CJK.test(text));
+      equal([left, CJK.test(en.title)], [[], false], `${page} 英文模式`);
+    }
+  });
+
+  test('时间和状态的短句跟着语言走', () => {
+    const now = Date.now();
+    equal([ago(now - 5 * 60000, now), ago(now - 3 * 3600000, now), ago(now - 2 * 86400000, now), statusOf({ status: 'signed-out' })[1]], ['5 分钟前', '3 小时前', '2 天前', '需要登录']);
+    equal(during('en', () => [ago(now - 5 * 60000, now), ago(now - 3 * 3600000, now), ago(now - 2 * 86400000, now), ago(now, now), statusOf({ status: 'signed-out' })[1], statusOf({ status: 'ok', okAt: now })[1]]), ['5 min ago', '3 h ago', '2 d ago', 'just now', 'Sign-in needed', 'OK · checked just now']);
+    equal(during('en', () => clock(new Date(2026, 0, 5, 9, 7).getTime())), 'Jan 5 09:07');
+    equal(clock(new Date(2026, 0, 5, 9, 7).getTime()), '1月5日 09:07');
+  });
+});
+
+suite('标志', () => {
+  test('每个标志都是干净的 SVG：能解析，只有图形，没有脚本、外链和事件', async () => {
+    const { LOGOS } = await import('../src/ui/logos.js');
+    equal(Object.keys(LOGOS), ['wiley', 'mdpi', 'elsevier', 'ieee', 'springer']);
+    for (const [kind, text] of Object.entries(LOGOS)) {
+      const svg = new DOMParser().parseFromString(text, 'image/svg+xml').documentElement;
+      equal([svg.nodeName, /^[\d. -]+$/.test(svg.getAttribute('viewBox') || '')], ['svg', true], kind);
+      const nodes = [...svg.querySelectorAll('*')];
+      ok(nodes.some((n) => n.nodeName === 'path'), kind);
+      equal([...new Set(nodes.map((n) => n.nodeName))].filter((n) => !['g', 'path', 'polygon'].includes(n)), [], kind);
+      equal([...new Set(nodes.flatMap((n) => n.getAttributeNames()))].filter((a) => !['d', 'points', 'style', 'transform'].includes(a)), [], kind);
+      ok(!/url\(|@import|javascript:|expression\(/i.test(text), kind);
+    }
+  });
+});
+
+suite('主题', () => {
+  const readSource = (path) => {
+    const request = new XMLHttpRequest();
+    request.open('GET', path, false);
+    request.send();
+    return request.responseText;
+  };
+
+  test('浅色、深色照设置来；跟随系统时看系统', () => {
+    const root = document.documentElement;
+    const before = [root.dataset.theme, localStorage.getItem('litchi-theme')];
+    try {
+      equal([applyTheme('dark'), root.dataset.theme, localStorage.getItem('litchi-theme')], ['dark', 'dark', 'dark']);
+      equal([applyTheme('light'), root.dataset.theme, localStorage.getItem('litchi-theme')], ['light', 'light', 'light']);
+      const system = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      equal([applyTheme('auto'), root.dataset.theme], [system, system]);
+      equal([applyTheme('neon'), localStorage.getItem('litchi-theme')], [system, 'auto'], '不认识的值当成跟随系统');
+    } finally {
+      if (before[0]) root.dataset.theme = before[0];
+      else delete root.dataset.theme;
+      if (before[1] == null) localStorage.removeItem('litchi-theme');
+      else localStorage.setItem('litchi-theme', before[1]);
+    }
+  });
+
+  test('样式表只认 data-theme，两个页面都在样式表之前载入 theme.js', () => {
+    const css = readSource('../src/ui/ui.css');
+    ok(!css.includes('prefers-color-scheme'), '样式表里不能再用媒体查询分深浅，否则手动指定不生效');
+    ok(css.includes(':root[data-theme="dark"]'));
+    for (const page of ['options', 'popup']) {
+      const text = readSource(`../src/ui/${page}.html`);
+      const [script, sheet] = [text.indexOf('<script src="theme.js"></script>'), text.indexOf('<link rel="stylesheet"')];
+      ok(script > 0 && script < sheet, page);
+    }
+  });
+
+  test('右上角是两个图标按钮：主题的图标就是当前主题，点开各有三个选项', () => {
+    const root = document.documentElement;
+    const before = [root.dataset.theme, localStorage.getItem('litchi-theme')];
+    const box = document.createElement('div');
+    document.body.append(box);
+    try {
+      mountTools(box, { theme: 'dark', lang: 'zh' });
+      const [theme, language] = box.querySelectorAll('details.pick');
+      equal([box.children.length, theme.querySelector('summary').title, language.querySelector('summary').title], [2, '主题', '语言']);
+      equal([theme.querySelector('summary').textContent, !!theme.querySelector('summary svg.icon'), !!language.querySelector('summary svg.icon')], ['', true, true], '按钮上只有图标');
+      const options = (pick) => [...pick.querySelectorAll('.menu button')].map((b) => b.textContent + (b.getAttribute('aria-checked') === 'true' ? '✓' : ''));
+      equal([options(theme), options(language)], [['跟随系统', '浅色', '深色✓'], ['跟随浏览器', '中文✓', 'English']]);
+      equal(root.dataset.theme, 'dark');
+      // 点开一个，另一个收起；点别处都收起
+      theme.open = true;
+      language.querySelector('summary').click();
+      language.dispatchEvent(new Event('toggle'));
+      equal([theme.open, language.open], [false, true]);
+      document.body.click();
+      equal([theme.open, language.open], [false, false]);
+      const first = box.firstChild;
+      mountTools(box, { theme: 'dark', lang: 'zh' });
+      ok(box.firstChild === first, '设置没变就不重画');
+      mountTools(box, { theme: 'light', lang: 'zh' });
+      equal([box.firstChild === first, root.dataset.theme], [false, 'light']);
+    } finally {
+      box.remove();
+      if (before[0]) root.dataset.theme = before[0];
+      else delete root.dataset.theme;
+      if (before[1] == null) localStorage.removeItem('litchi-theme');
+      else localStorage.setItem('litchi-theme', before[1]);
+    }
+  });
+});

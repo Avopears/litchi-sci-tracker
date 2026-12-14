@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>界面预览</title>
+  <script src="../../src/ui/theme.js"></script>
+  <link rel="stylesheet" href="../../src/ui/ui.css">
+</head>
+<body>
+  <!-- 不装扩展也能看弹窗和设置页长什么样：?page=popup 或 ?page=options。数据全是编的。 -->
+  <script type="module">
+    import { installFakeChrome, installFakeFetch } from '../fake-chrome.js';
+
+    const page = new URLSearchParams(location.search).get('page') === 'options' ? 'options' : 'popup';
+    const realFetch = window.fetch.bind(window);
+    installFakeChrome();
+    // 没有网络：点「立即查询」会显示网络问题。只有 Elsevier 的追踪接口认一条编号，用来试「添加」
+    const T1 = '11111111-1111-4111-8111-111111111111';
+    const T2 = '22222222-2222-4222-8222-222222222222';
+    installFakeFetch(({ url }) => {
+      if (!url.includes('/tracker/')) return null;
+      if (!url.endsWith(T2)) return { status: 404, text: '' };
+      return { json: { PubdNumber: 'DEMO-D-26-00002', ManuscriptTitle: 'A paper added from the preview page', JournalName: 'Journal of Demonstrations', JournalAcronym: 'DEMO', Status: 4, SubmissionDate: Math.round(Date.now() / 1000) - 5000000, LastUpdated: Math.round(Date.now() / 1000) - 90000, LatestRevisionNumber: 1, ReviewSummary: { ReviewInvitationsSent: '3', ReviewInvitationsAccepted: '2', ReviewsCompleted: '2' } } };
+    });
+    const now = Date.now();
+    const hour = 3600000;
+    const ms = (id, provider, journal, ref, title, statusText, stage, active, changedAt, extra = {}) => [id, { id, provider, journal, ref, title, statusText, stage, active, changedAt, url: 'https://example.org/', ...extra }];
+    await chrome.storage.local.set({
+      settings: { intervalMin: 60, notify: true, lang: new URLSearchParams(location.search).get('lang') || 'zh', theme: new URLSearchParams(location.search).get('theme') || 'auto', aipSites: ['jap.peerx-press.org'], scicloudSites: ['LPE'], elsevierTracks: new URLSearchParams(location.search).has('empty') ? [] : [T1] },
+      prov: {
+        wiley: { enabled: true, status: 'ok', okAt: now - 0.4 * hour, checkedAt: now - 0.4 * hour, nextAt: now + 0.6 * hour },
+        mdpi: { enabled: true, status: 'signed-out', message: 'MDPI 的登录已失效，请在 susy.mdpi.com 登录一次', checkedAt: now - 0.2 * hour, nextAt: now + 2 * hour },
+        optica: new URLSearchParams(location.search).has('down')
+          ? { enabled: true, status: 'network', fails: 3, message: '连不上 prism.optica.org', checkedAt: now - 0.1 * hour, nextAt: now + 0.3 * hour }
+          : { enabled: true, status: 'ok', okAt: now - 0.1 * hour, checkedAt: now - 0.1 * hour, nextAt: now + 0.9 * hour },
+        elsevier: { status: 'ok', okAt: now - 0.5 * hour, checkedAt: now - 0.5 * hour, nextAt: now + 0.5 * hour, data: { refs: { [T1]: 'elsevier:DEMO-D-26-00001' } } },
+        'scicloud:LPE': { enabled: true, status: 'ok', okAt: now - 0.2 * hour, checkedAt: now - 0.2 * hour, nextAt: now + 0.8 * hour },
+        'aip:jap.peerx-press.org': { enabled: true, status: 'ok', okAt: now - 0.3 * hour, checkedAt: now - 0.3 * hour, nextAt: now + 0.7 * hour, warnings: ['JAP26-AR-00003 没读到：稿件页上读不出状态'] },
+      },
+      ms: Object.fromEntries([
+        ms('wiley:1', 'wiley', 'Advanced Examples', 'ADMA-2026-001', 'A deliberately long example title that has to stay readable in full: it runs well past two lines in the popup, mentions VO₂ thin films, and still must not be cut off in the settings page', 'Under Review', 'review', true, now - 30 * hour),
+        ms('wiley:2', 'wiley', 'Small Examples', 'SMLL-2026-090', 'Second example paper', 'Revision Requested', 'revision', true, now - 0.5 * hour, { unread: true }),
+        ms('mdpi:1', 'mdpi', 'Examples', 'examples-100', 'Third example paper', 'Pending editor decision', 'decision', true, now - 80 * hour),
+        ms('aip:jap.peerx-press.org:1', 'aip:jap.peerx-press.org', 'Journal of Examples', 'JAP26-AR-00001', 'Fourth example paper', 'Initial QC Started', 'editor', true, now - 5 * hour),
+        ...(new URLSearchParams(location.search).has('empty') ? [] : [ms('elsevier:DEMO-D-26-00001', 'elsevier', 'Journal of Demonstrations', 'DEMO-D-26-00001', 'A paper tracked through its Elsevier link', 'Under Review（审稿人已接受 2，已审回 0）', 'review', true, now - 90 * hour, { submittedAt: now - 1500 * hour })]),
+        ms('scicloud:LPE:LPE-2026-0001', 'scicloud:LPE', 'LPE', 'LPE-2026-0001', 'A paper on a SciCloud journal', 'Awaiting Editorial Assistants Assign ED', 'editor', true, now - 3 * hour, { submittedAt: now - 3 * hour, extra: { role: 'co-author' } }),
+        ms('optica:6', 'optica', 'Optics Express', '600006', 'A paper that was in review', 'Rejected', 'rejected', false, now - 50 * hour, { submittedAt: now - 400 * hour }),
+        ms('optica:5', 'optica', 'Optics Express', '600005', 'A rejected paper, the newest one', 'Rejected', 'rejected', false, now - 2 * hour, { submittedAt: now - 1200 * hour }),
+        ms('optica:4', 'optica', 'Photonics Research', '600004', 'Another rejected paper', 'Rejected', 'rejected', false, now - 2 * hour, { submittedAt: now - 3000 * hour }),
+        ms('optica:3', 'optica', 'Photonics Research', '600003', 'A third rejected paper', 'Rejected', 'rejected', false, now - 2 * hour, { submittedAt: now - 9000 * hour }),
+        ms('optica:2', 'optica', 'Photonics Research', '600002', 'The one that got published', 'Published', 'published', false, now - 2 * hour, { submittedAt: now - 13000 * hour, extra: { role: 'co-author' } }),
+        ms('mdpi:2', 'mdpi', 'Examples', 'examples-050', 'An older example paper', 'Website online', 'published', false, now - 900 * hour),
+        ms('wiley:3', 'wiley', 'Advanced Examples', 'ADMA-2025-777', 'A rejected example paper', 'Rejected', 'rejected', false, now - 2000 * hour),
+      ]),
+      log: [
+        { t: now - 0.4 * hour, source: 'Wiley', level: 'info', message: '3 篇（共 4 张卡片，草稿不计）' },
+        { t: now - 0.3 * hour, source: 'AIP · JAP', level: 'warn', message: 'JAP26-AR-00003 没读到：稿件页上读不出状态' },
+        { t: now - 0.2 * hour, source: 'MDPI', level: 'error', message: 'MDPI 的登录已失效，请在 susy.mdpi.com 登录一次' },
+      ],
+    });
+    await import('../../src/background.js');
+
+    const source = new DOMParser().parseFromString(await (await realFetch(`../../src/ui/${page}.html`)).text(), 'text/html');
+    document.body.className = source.body.className;
+    for (const node of [...source.body.children]) if (node.tagName !== 'SCRIPT') document.body.append(document.adoptNode(node));
+    await import(`../../src/ui/${page}.js`);
+    window.previewReady = true;
+  </script>
+</body>
+</html>

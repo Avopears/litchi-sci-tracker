@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>登录页模拟</title>
+</head>
+<body>
+  <h1>登录页模拟：检验 src/content/login-fill.js</h1>
+  <p>网址后面加 <code>?kind=react</code>（先邮箱后密码、输入框由框架接管，像 Wiley）或 <code>?kind=plain</code>（普通表单，像 MDPI、AIP）。
+    加 <code>&amp;fill=0</code> 模拟没有保存账号。结果在 <code>window.sim</code> 和下面。</p>
+  <div id="app"></div>
+  <pre id="result"></pre>
+  <script>
+    // 假的后台：按 src/core/login-tab.js 的规矩回答，账号是假的
+    const params = new URLSearchParams(location.search);
+    const kind = params.get('kind') || 'react';
+    const sim = (window.sim = { kind, asked: [], submitted: [], state: {} });
+    const show = () => (document.getElementById('result').textContent = JSON.stringify(sim, null, 1));
+    let passwordGiven = false;
+    window.chrome = {
+      runtime: {
+        async sendMessage(message) {
+          sim.asked.push(message.step);
+          show();
+          const fill = params.get('fill') !== '0';
+          if (message.step === 'hello') return { renewal: true, fill, reportSignedIn: false };
+          if (message.step === 'username') return fill ? { username: 'demo@example.org' } : {};
+          if (message.step === 'password') {
+            if (!fill || passwordGiven) return {};
+            passwordGiven = true;
+            return { username: 'demo@example.org', password: 'demo-password' };
+          }
+          return {};
+        },
+      },
+    };
+
+    const app = document.getElementById('app');
+
+    // 模拟 React 接管输入框的方式：框架在输入框实例上盖了一层 value，自己记着「上次知道的值」。
+    // 脚本直接写 el.value 会顺手更新这个记录，于是随后的 input 事件被当成「没变化」而忽略。
+    function controlled(input, name) {
+      const native = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+      let tracked = '';
+      Object.defineProperty(input, 'value', {
+        configurable: true,
+        get() { return native.get.call(this); },
+        set(v) { tracked = String(v); native.set.call(this, v); },
+      });
+      sim.state[name] = '';
+      input.addEventListener('input', () => {
+        const actual = native.get.call(input);
+        if (actual === tracked) return; // 框架认为没变
+        tracked = actual;
+        sim.state[name] = actual;
+        show();
+      });
+    }
+
+    if (kind === 'react') {
+      // 第一步：只有邮箱
+      app.innerHTML = '<form id="f"><input id="email-input" name="email" type="text"><button type="submit" id="sign-in-btn">继续</button></form>';
+      const form = document.getElementById('f');
+      controlled(document.getElementById('email-input'), 'email');
+      let step = 1;
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        sim.submitted.push({ step, ...sim.state });
+        show();
+        if (step === 1 && sim.state.email) {
+          step = 2;
+          // 第二步：密码框稍后才出现（同一个页面，不刷新）
+          setTimeout(() => {
+            const password = document.createElement('input');
+            password.type = 'password';
+            password.name = 'password';
+            form.insertBefore(password, form.lastElementChild);
+            controlled(password, 'password');
+          }, 700);
+        }
+      });
+    } else {
+      app.innerHTML =
+        '<form id="f" action="/login_check" method="post"><input type="hidden" name="token" value="t1">' +
+        '<input type="email" name="_username"><input type="password" name="_password"><input type="submit" value="Continue"></form>';
+      document.getElementById('f').addEventListener('submit', (event) => {
+        event.preventDefault();
+        sim.submitted.push(Object.fromEntries(new FormData(event.target)));
+        show();
+      });
+    }
+    show();
+  </script>
+  <script src="../../src/content/login-fill.js"></script>
+</body>
+</html>

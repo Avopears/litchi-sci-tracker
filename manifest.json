@@ -1,0 +1,70 @@
+{
+  "manifest_version": 3,
+  "name": "__MSG_name__",
+  "default_locale": "en",
+  "short_name": "Litchi",
+  "version": "0.1.0",
+  "description": "__MSG_description__",
+  "minimum_chrome_version": "116",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwv7FjwMYWkqPC2BQmQcTtaNSIQLWfdY5RdaiapJNRk2UGg9qh3O5/KNYFb9z4UhoT91yhf4iB4wPhQPjLFNMaW0XcXS5HxsjNLZINOxbS62xzZD9y4fkU5fLgGTF+J/L3gI5XxuVLRQOxeEwRGQ7fvujiXXMSM8q4yNO3mZnIAE43woU8xQGuF++lh2NtFntF5rDp4BP1Q4N4BLLtDBpCctiV7ZUgTgibiVrPUXyhfjAJDZ1QSwcoqny8KpFIdsLP7U4e+ibSb6hF2CuvH0uvlexvibJ/4xV6nudyDd0uoBTzd3Zcw2/ftJfBbMqICtcSxni5oI1IcMWQGWqf67pgQIDAQAB",
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "action": {
+    "default_title": "__MSG_name__",
+    "default_popup": "src/ui/popup.html",
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png"
+    }
+  },
+  "options_ui": {
+    "page": "src/ui/options.html",
+    "open_in_tab": true
+  },
+  "background": {
+    "service_worker": "src/background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "storage",
+    "alarms",
+    "notifications",
+    "offscreen",
+    "cookies"
+  ],
+  "host_permissions": [
+    "https://authors.wiley.com/*",
+    "https://wiley.scienceconnect.io/*",
+    "https://susy.mdpi.com/*",
+    "https://auth.mdpi.com/*",
+    "https://prism.optica.org/*",
+    "https://tnlkuelk67.execute-api.us-east-1.amazonaws.com/tracker/*",
+    "https://ieee.submission.researchexchange.com/*",
+    "https://submission.springernature.com/*",
+    "https://cts.sciencemag.org/*",
+    "https://www.scicloudcenter.com/*",
+    "https://*.peerx-press.org/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://wiley.scienceconnect.io/*",
+        "https://auth.mdpi.com/*",
+        "https://prism.optica.org/Account/*",
+        "https://www.scicloudcenter.com/*/login/*",
+        "https://*.peerx-press.org/*"
+      ],
+      "js": [
+        "src/content/login-fill.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'"
+  }
+}
