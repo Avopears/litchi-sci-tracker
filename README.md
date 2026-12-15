@@ -20,7 +20,7 @@
 
 所有数据只存在你的电脑上。扩展只访问上表里的网站（Elsevier 的追踪接口架在 `tnlkuelk67.execute-api.us-east-1.amazonaws.com`，地址取自它的追踪页；IEEE 门户的稿件接口架在 `api-platform-prod.chronoshub.io`，地址取自门户的页面脚本），不连接任何别的服务器，没有统计，没有远程代码。
 
-> **当前状态：0.1.2，早期版本。** Wiley、MDPI、Optica、Elsevier、IEEE、AIP（JAP）、SciCloud（LPE）用真实账号和稿件跑过；带 ⚠ 的两家还没有。各家网站随时可能改版，遇到问题请看设置页「设置」一页里的「运行记录」，欢迎提 Issue。
+> **当前状态：0.1.3，早期版本。** Wiley、MDPI、Optica、Elsevier、IEEE、AIP（JAP）、SciCloud（LPE）用真实账号和稿件跑过；带 ⚠ 的两家还没有。各家网站随时可能改版，遇到问题请看设置页「设置」一页里的「运行记录」，欢迎提 Issue。
 
 ## 安装
 

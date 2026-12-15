@@ -3,7 +3,7 @@
   "name": "__MSG_name__",
   "default_locale": "en",
   "short_name": "Litchi",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "__MSG_description__",
   "minimum_chrome_version": "116",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwv7FjwMYWkqPC2BQmQcTtaNSIQLWfdY5RdaiapJNRk2UGg9qh3O5/KNYFb9z4UhoT91yhf4iB4wPhQPjLFNMaW0XcXS5HxsjNLZINOxbS62xzZD9y4fkU5fLgGTF+J/L3gI5XxuVLRQOxeEwRGQ7fvujiXXMSM8q4yNO3mZnIAE43woU8xQGuF++lh2NtFntF5rDp4BP1Q4N4BLLtDBpCctiV7ZUgTgibiVrPUXyhfjAJDZ1QSwcoqny8KpFIdsLP7U4e+ibSb6hF2CuvH0uvlexvibJ/4xV6nudyDd0uoBTzd3Zcw2/ftJfBbMqICtcSxni5oI1IcMWQGWqf67pgQIDAQAB",
