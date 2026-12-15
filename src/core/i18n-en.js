@@ -389,6 +389,8 @@ export const EN = {
   'MDPI 的{page}没读到：{why}': 'MDPI: could not read the {page}: {why}',
   共同作者页: 'co-authored page',
   '统一登录还有效，已恢复，没有用到密码': 'Single sign-on was still valid; session restored without using the password',
+  '接口令牌过期了，已换新的': 'The API token had expired; got a fresh one',
+  'MDPI 的稿件接口不认刚拿到的令牌': 'The MDPI manuscript service refuses a freshly issued token',
   '令牌被拒，尝试恢复登录': 'Token refused; trying to restore the session',
   'MDPI 的登录已失效，请在 susy.mdpi.com 登录一次': 'Signed out of MDPI; please sign in at susy.mdpi.com once',
   '{n} 篇（接口 {api}，Dashboard {dash}，共同作者页 {co}）': '{n} manuscript{s:n} (service {api}, Dashboard {dash}, co-authored page {co})',

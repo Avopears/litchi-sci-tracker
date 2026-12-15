@@ -8,7 +8,7 @@ const S = 'https://susy.mdpi.com';
 const LOGIN_PAGE = `<form action="/login_check" method="post"><input type="email" name="_username"><input type="password" name="_password"><input type="hidden" name="_csrf_token" value="c"><input type="submit" value="Continue"></form>`;
 
 // 一个假的 MDPI：能掉线，能改稿件状态，能决定密码对不对
-const site = { signedIn: true, status: 'Pending review', acceptPassword: true, down: false, posts: 0 };
+const site = { signedIn: true, status: 'Pending review', acceptPassword: true, down: false, posts: 0, staleToken: false, refreshes: 0 };
 // 一个假的 Elsevier 追踪接口：只认 T1
 const T_API = 'https://tnlkuelk67.execute-api.us-east-1.amazonaws.com/tracker/';
 const T1 = '0a1b2c3d-1111-4aaa-8bbb-000000000001';
@@ -24,8 +24,15 @@ const net = installFakeFetch(({ url, method }) => {
   if (url === `${S}/user/manuscripts/co-authored`) return site.signedIn ? { text: '<h1>Co-Authored Manuscripts</h1>' } : { url: 'https://auth.mdpi.com/login', text: LOGIN_PAGE };
   if (url === `${S}/user/ajax/get_api_jwt`) return site.signedIn ? { json: { token: 't' } } : { status: 401, text: '/user/login' };
   if (url === `${S}/user/login`) return { url: 'https://auth.mdpi.com/login', text: LOGIN_PAGE };
+  if (url === `${S}/user/ajax/refresh_api_jwt`) {
+    if (!site.signedIn) return { status: 401, text: '/user/login' };
+    site.refreshes++;
+    site.staleToken = false;
+    return { json: { token: 't2' } };
+  }
   if (url.startsWith(`${S}/restapi/my_manuscript/list`)) {
     if (!site.signedIn) return { status: 403, json: { success: false } };
+    if (site.staleToken) return { status: 401, json: { code: 401, message: 'Expired JWT Token' } };
     const live = url.includes('status_type=under_processing');
     const results = live ? [{ ms_id: 'examples-1', title: 'Paper', journal: 'Examples', submission_date: '2026-12-01', status: site.status }] : [];
     return { json: { success: true, data: { results, count: results.length } } };
@@ -228,6 +235,20 @@ suite('整体：后台', () => {
     for (let i = 0; i < 80 && (await mdpiState()).status !== 'ok'; i++) await new Promise((r) => setTimeout(r, 100));
     equal((await mdpiState()).status, 'ok');
     equal(fake.notifications['login|mdpi'], undefined);
+  });
+
+  test('定时到点、接口令牌过期了：后台换一个接着查，不提醒、不开标签页，照常排下一次', async () => {
+    site.staleToken = true;
+    site.refreshes = 0;
+    const opened = fake.opened.length;
+    const before = (await mdpiState()).checkedAt;
+    await store.patchProviderState('mdpi', { nextAt: 0 });
+    chrome.alarms.onAlarm.fire({ name: 'litchi:tick' });
+    for (let i = 0; i < 100 && ((await mdpiState()).checkedAt === before || (await mdpiState()).running); i++) await new Promise((r) => setTimeout(r, 100));
+    const state = await mdpiState();
+    equal([state.status, state.message, site.refreshes, fake.opened.length - opened, fake.notifications['login|mdpi']], ['ok', '', 1, 0, undefined]);
+    const wait = state.nextAt - Date.now();
+    ok(wait > 50 * 60000 && wait < 70 * 60000, `按查询间隔排下一次，实际 ${Math.round(wait / 60000)} 分钟`);
   });
 
   test('添加和移除 AIP 期刊网站', async () => {

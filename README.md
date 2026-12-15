@@ -7,7 +7,7 @@
 | 平台 | 查询方式 | 登录失效后 |
 | --- | --- | --- |
 | Wiley（authors.wiley.com） | 作者看板的接口 | 后台走一遍登录跳转；不行再开一个后台标签页填表 |
-| MDPI（susy.mdpi.com） | 稿件列表接口 + Dashboard + 共同作者页，三处合并（共同作者的稿件不在接口里） | 后台直接提交登录表单 |
+| MDPI（susy.mdpi.com） | 稿件列表接口 + Dashboard + 共同作者页，三处合并（共同作者的稿件不在接口里）。接口的令牌四小时过期，过期了在后台换一个新的，不算登录失效 | 后台直接提交登录表单 |
 | Optica / OSA（prism.optica.org） | 读取作者页上的稿件表（通讯作者和共同作者） | 后台直接提交登录表单 |
 | Elsevier（Track your submission） | 官方追踪页用的公开接口，凭投稿确认邮件里的追踪链接查 | 不用登录 |
 | AIP Publishing（*.peerx-press.org） | 读取稿件页面 | 后台直接提交登录表单 |

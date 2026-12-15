@@ -1,14 +1,17 @@
 // MDPI 投稿系统 susy.mdpi.com（登录在 auth.mdpi.com）。稿件分散在三处，合起来才全：
 //   1. 接口：你自己投的稿件，分进行中、已发表、已拒稿三个列表
 //      GET /user/ajax/get_api_jwt        → {"token": "…"}；没登录返回 401
+//          令牌四小时过期，而这个接口给的是会话里存着的那个，过期了也照给。
+//      GET /user/ajax/refresh_api_jwt    → {"token": "…"}，换一个新的。网站自己就是在稿件接口答 401 时调它再重试
 //      GET /restapi/my_manuscript/list?status_type=…&current_page=1&page_size=50
-//          请求头 susy-auth-token: Bearer <token>、susy-csrf-token；没登录返回 403
+//          请求头 susy-auth-token: Bearer <token>、susy-csrf-token；令牌过期返回 401，没登录返回 403
 //          → {"success": true, "data": {"results": [稿件…], "count": 总数}}
 //   2. Author Dashboard（/user/myprofile）：所有进行中的稿件，包括你是共同作者的。
 //      页面里还有 susy_csrf_token: '…'；没登录会被转到登录页
 //   3. Co-Authored Manuscripts（/user/manuscripts/co-authored）：共同作者稿件，带期刊名
 // 后两个是服务器渲染的表格，解析见 src/parse/mdpi.js。
 // 页面能打开不等于登录还有效：以令牌接口为准，拿不到令牌就按登录失效处理并自动重新登录。
+// 反过来，稿件接口答 401 也不等于登录失效：多半只是令牌过期，先换令牌；换了还不行才去恢复登录。
 
 import { changed, signedOut } from '../core/errors.js';
 import { compact, parseDate, plain } from '../core/util.js';
@@ -19,6 +22,7 @@ const AUTH = 'https://auth.mdpi.com';
 const DASHBOARD = `${HOME}/user/myprofile`;
 const CO_AUTHORED = `${HOME}/user/manuscripts/co-authored`;
 const TOKEN = `${HOME}/user/ajax/get_api_jwt`;
+const REFRESH = `${HOME}/user/ajax/refresh_api_jwt`;
 const API = `${HOME}/restapi/my_manuscript/list`;
 const LOGIN = `${HOME}/user/login`;
 const AJAX = { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json' };
@@ -128,15 +132,31 @@ async function openSession(env) {
   return { csrf, token, dashboard: page };
 }
 
-/** 读三个列表；令牌被拒（会话刚好失效）返回 null。 */
+/** 给会话换一个新的接口令牌（旧的四小时过期）。换到了返回 true；一个会话只换一次。 */
+async function refreshToken(env, session) {
+  if (session.refreshed) return false;
+  session.refreshed = true;
+  const reply = await env.http(REFRESH, { headers: AJAX });
+  const token = reply.ok ? reply.json()?.token : null;
+  if (!token || token === session.token) return false;
+  session.token = token;
+  return true;
+}
+
+/** 读三个列表；令牌过期就换一个再读；换了还被拒（会话失效）返回 null。 */
 async function readLists(env, session) {
-  const headers = { ...AJAX, 'susy-auth-token': `Bearer ${session.token}`, 'susy-csrf-token': session.csrf };
+  const ask = (url) => env.http(url, { headers: { ...AJAX, 'susy-auth-token': `Bearer ${session.token}`, 'susy-csrf-token': session.csrf } });
   const manuscripts = [];
   const warnings = [];
   for (const list of LISTS) {
     let got = 0;
     for (let page = 1; page <= MAX_PAGES; page++) {
-      const reply = await env.http(`${API}?status_type=${list}&current_page=${page}&page_size=${PAGE_SIZE}`, { headers });
+      const url = `${API}?status_type=${list}&current_page=${page}&page_size=${PAGE_SIZE}`;
+      let reply = await ask(url);
+      if (DENIED.includes(reply.status) && (await refreshToken(env, session))) {
+        env.log('接口令牌过期了，已换新的');
+        reply = await ask(url);
+      }
       if (DENIED.includes(reply.status)) return null;
       const body = reply.json();
       const rows = body?.data?.results;
@@ -240,7 +260,9 @@ export default {
       session = await renew(env);
       lists = session && (await readLists(env, session));
     }
-    if (!lists) throw signedOut('MDPI 的登录已失效，请在 susy.mdpi.com 登录一次');
+    if (!session) throw signedOut('MDPI 的登录已失效，请在 susy.mdpi.com 登录一次');
+    // 登录是好的（页面打得开、令牌也拿得到），稿件接口却不认：这不是你登录一次能解决的
+    if (!lists) throw changed('MDPI 的稿件接口不认刚拿到的令牌');
 
     const dashboard = await readTable(env, ' Dashboard ', async () => session.dashboard);
     const coAuthored = await readTable(env, '共同作者页', () => env.http(CO_AUTHORED));

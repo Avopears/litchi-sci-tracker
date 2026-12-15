@@ -393,6 +393,52 @@ suite('MDPI', () => {
     equal([site.posts.length, env.tabs.length], [0, 0]);
   });
 
+  // 网站的令牌四小时过期，而令牌接口照旧给会话里存着的那个；要调另一个接口才换新的
+  const staleToken = (refresh) => {
+    const site = fakeMdpi();
+    const base = site.respond;
+    site.respond = (request) => {
+      if (request.url === `${S}/user/ajax/refresh_api_jwt`) return refresh(request);
+      if (request.url.startsWith(`${S}/restapi/`) && request.headers['susy-auth-token'] !== 'Bearer jwt-2') return { status: 401, json: { code: 401, message: 'Expired JWT Token' } };
+      return base(request);
+    };
+    return site;
+  };
+
+  test('登录还在、只是接口令牌过期：换一个新令牌接着读，不当成登录失效，不碰密码', async () => {
+    const site = staleToken(() => ({ json: { token: 'jwt-2' } }));
+    const env = fakeEnv((r) => site.respond(r), { credential: CRED });
+    const out = await mdpi.fetchAll(env);
+    equal(out.manuscripts.map((m) => m.id), ALL_IDS);
+    const count = (part) => env.calls.filter((c) => c.url.includes(part)).length;
+    // 三个列表各读一次，只有第一次被拒后重读；令牌只换一次；没去登录页，没提交表单，没开标签页
+    equal([count('/restapi/'), count('refresh_api_jwt'), count('/user/login'), site.posts.length, env.tabs.length, env.logins], [4, 1, 0, 0, 0, 0]);
+    equal(env.calls.find((c) => c.url.includes('refresh_api_jwt')).headers['X-Requested-With'], 'XMLHttpRequest');
+    ok(env.logs.includes('接口令牌过期了，已换新的'));
+  });
+
+  test('换令牌的接口也说没登录：这才去恢复登录，恢复不了报登录失效', async () => {
+    const site = staleToken(() => ({ status: 401, text: '/user/login' }));
+    const env = fakeEnv((r) => site.respond(r));
+    await throws(() => mdpi.fetchAll(env), 'signed-out');
+    equal([env.calls.filter((c) => c.url === `${S}/user/login`).length, site.posts.length, env.tabs.length], [1, 0, 0]);
+  });
+
+  test('登录是好的，稿件接口却一直不认令牌：报改版，不让你白登录一次', async () => {
+    const site = staleToken(() => ({ status: 401, text: '/user/login' }));
+    // 登录页一跳就回到投稿系统（统一登录还记得你）
+    const env = fakeEnv((r) => (r.url === `${S}/user/login` ? { url: D, text: DASH_HTML } : site.respond(r)));
+    await throws(() => mdpi.fetchAll(env), 'changed');
+  });
+
+  test('换来的令牌还是旧的那个：不来回重试', async () => {
+    const site = staleToken(() => ({ json: { token: 'jwt-1' } }));
+    const env = fakeEnv((r) => (r.url === `${S}/user/login` ? { url: D, text: DASH_HTML } : site.respond(r)));
+    await throws(() => mdpi.fetchAll(env), 'changed');
+    const count = (part) => env.calls.filter((c) => c.url.includes(part)).length;
+    equal([count('/restapi/'), count('refresh_api_jwt')], [2, 2], '每个会话读一次、换一次');
+  });
+
   test('接口返回了不认识的内容：报改版', async () => {
     const site = fakeMdpi();
     const env = fakeEnv((r) => (r.url.includes('/restapi/') ? { json: { success: true, data: {} } } : site.respond(r)));
